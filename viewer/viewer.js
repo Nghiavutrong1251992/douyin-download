@@ -345,7 +345,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderSidebarList();
 
     // Fill header
-    viewAuthor.innerText = post.author ? `@${post.author}` : (post.platform === 'weibo' ? 'Tác giả Weibo' : (post.platform === 'vk' ? 'Tác giả VK' : (post.platform === 'rednote' ? 'Tác giả RedNote' : 'Tác giả Douyin')));
+    viewAuthor.innerText = post.author ? `@${post.author}` : (post.platform === 'weibo' ? 'Tác giả Weibo' : (post.platform === 'instagram' ? 'Tác giả Instagram' : (post.platform === 'vk' ? 'Tác giả VK' : (post.platform === 'rednote' ? 'Tác giả RedNote' : 'Tác giả Douyin'))));
     viewAvatar.src = post.avatar || '../icons/icon48.png';
     viewTime.innerText = `📅 Ngày tác giả đăng: ${formatPublishedDate(post)}${post.publishDateManual ? ' (thủ công)' : ''}`;
     viewImgCount.innerText = `🖼️ ${(post.images || []).length} ảnh JPG`;
@@ -362,6 +362,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         viewOriginLink.innerText = '🔗 Xem link VK gốc';
       } else if (srcUrl.includes('weibo.com') || srcUrl.includes('weibo.cn') || srcUrl.includes('sinaimg') || srcUrl.includes('t.cn')) {
         viewOriginLink.innerText = '🔗 Xem link Weibo gốc';
+      } else if (srcUrl.includes('instagram.com') || srcUrl.includes('cdninstagram.com')) {
+        viewOriginLink.innerText = '🔗 Xem link Instagram gốc';
       } else {
         viewOriginLink.innerText = '🔗 Xem link Douyin gốc';
       }

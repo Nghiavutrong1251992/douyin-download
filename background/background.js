@@ -84,7 +84,11 @@ async function fetchImageAsBlob(imageUrl) {
                   url.includes('weibo.com') ||
                   url.includes('weibo.cn');
 
-  const platformName = isXhs ? 'RedNote' : isVk ? 'VK' : isWeibo ? 'Weibo' : 'Douyin';
+  const isInstagram = url.includes('cdninstagram.com') ||
+                      url.includes('instagram.com') ||
+                      url.includes('fbcdn.net');
+
+  const platformName = isXhs ? 'RedNote' : isVk ? 'VK' : isWeibo ? 'Weibo' : isInstagram ? 'Instagram' : 'Douyin';
   addDiagLog('Fetch', `Bắt đầu nạp ảnh: ${url.substring(0, 75)} (Platform: ${platformName})`);
 
   // Build list of candidate URLs
@@ -147,6 +151,8 @@ async function fetchImageAsBlob(imageUrl) {
       };
       if (isWeibo) {
         fetchHeaders['Referer'] = 'https://weibo.com/';
+      } else if (isInstagram) {
+        fetchHeaders['Referer'] = 'https://www.instagram.com/';
       }
       const response = await fetch(targetUrl, {
         method: 'GET',
@@ -265,7 +271,7 @@ async function backgroundProcessAndSavePost(payload) {
   }
 
   const postId = payload.postId || mediaData.itemId || String(Date.now());
-  const authorName = mediaData.author || (mediaData.platform === 'vk' ? 'Tác giả VK' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'Tác giả RedNote' : (mediaData.platform === 'weibo' ? 'Tác giả Weibo' : 'Tác giả Douyin')));
+  const authorName = mediaData.author || (mediaData.platform === 'vk' ? 'Tác giả VK' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'Tác giả RedNote' : (mediaData.platform === 'weibo' ? 'Tác giả Weibo' : (mediaData.platform === 'instagram' ? 'Tác giả Instagram' : 'Tác giả Douyin'))));
   const total = selectedUrls.length;
 
   let backgroundState = {
@@ -379,7 +385,7 @@ async function backgroundProcessAndSavePost(payload) {
   }).catch(() => {});
 
   if (chrome.notifications?.create) {
-    const platformLabel = mediaData.platform === 'weibo' ? 'Weibo' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'RedNote' : (mediaData.platform === 'vk' ? 'VK' : 'Douyin'));
+    const platformLabel = mediaData.platform === 'weibo' ? 'Weibo' : (mediaData.platform === 'instagram' ? 'Instagram' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'RedNote' : (mediaData.platform === 'vk' ? 'VK' : 'Douyin')));
     chrome.notifications.create({
       type: 'basic',
       iconUrl: 'icons/icon128.png',

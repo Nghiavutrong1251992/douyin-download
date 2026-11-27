@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Douyin to Facebook Auto-Pilot",
-  "version": "1.1.0",
-  "description": "Lấy ảnh HD, video không watermark từ Douyin, VK, RedNote (Xiaohongshu), Weibo (lọc xóa hashtag), dịch & viết lại bằng DeepSeek AI và chuẩn bị đăng lên Facebook Fanpage.",
+  "version": "1.2.0",
+  "description": "Lấy ảnh HD, video không watermark từ Douyin, VK, RedNote (Xiaohongshu), Weibo, Instagram, dịch & viết lại bằng DeepSeek AI và chuẩn bị đăng lên Facebook Fanpage.",
   "permissions": [
     "storage",
     "downloads",
@@ -44,6 +44,9 @@
     "*://*.sinaimg.cn/*",
     "*://*.weibocdn.com/*",
     "*://t.cn/*",
+    "*://*.instagram.com/*",
+    "*://*.cdninstagram.com/*",
+    "*://*.fbcdn.net/*",
     "https://api.deepseek.com/*",
     "https://graph.facebook.com/*"
   ],
@@ -102,6 +105,14 @@
       "js": ["content/weibo_content.js"],
       "css": ["content/content.css"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.instagram.com/*"
+      ],
+      "js": ["content/ig_content.js"],
+      "css": ["content/content.css"],
+      "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
@@ -153,6 +164,16 @@
       "matches": [
         "*://*.weibo.com/*",
         "*://*.weibo.cn/*"
+      ]
+    },
+    {
+      "resources": [
+        "content/ig_inject.js",
+        "icons/*",
+        "lib/*"
+      ],
+      "matches": [
+        "*://*.instagram.com/*"
       ]
     }
   ],

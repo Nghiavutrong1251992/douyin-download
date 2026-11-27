@@ -413,10 +413,11 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
         activeTab.url.includes('weibo.com') ||
         activeTab.url.includes('weibo.cn')
       );
+      const isInstagram = activeTab && activeTab.url && activeTab.url.includes('instagram.com');
 
-      if (!activeTab || (!isDouyin && !isVk && !isXhs && !isWeibo)) {
+      if (!activeTab || (!isDouyin && !isVk && !isXhs && !isWeibo && !isInstagram)) {
         hideStatus();
-        alert('Tab hiện tại không phải trang douyin.com, vk.com, xiaohongshu.com / rednote.com hoặc weibo.com.\nHãy mở bài viết trên Douyin, VK, RedNote hoặc Weibo trước!');
+        alert('Tab hiện tại không phải trang douyin.com, vk.com, xiaohongshu.com / rednote.com, weibo.com hoặc instagram.com.\nHãy mở bài viết trên Douyin, VK, RedNote, Weibo hoặc Instagram trước!');
         return;
       }
 
@@ -444,7 +445,7 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
   btnParseLink.addEventListener('click', () => {
     const input = douyinInput.value.trim();
     if (!input) {
-      alert('Vui lòng dán link bài viết Douyin, VK, RedNote hoặc Weibo.');
+      alert('Vui lòng dán link bài viết Douyin, VK, RedNote, Weibo hoặc Instagram.');
       return;
     }
 
@@ -498,8 +499,9 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
     const isVk = data.platform === 'vk';
     const isXhs = data.platform === 'rednote' || data.platform === 'xhs';
     const isWeibo = data.platform === 'weibo';
-    const authorPrefix = isVk ? 'Tác giả VK: ' : (isXhs ? 'Tác giả RedNote: ' : (isWeibo ? 'Tác giả Weibo: ' : 'Kênh: '));
-    const defaultAuthor = isVk ? 'Tác giả VK' : (isXhs ? 'Tác giả RedNote' : (isWeibo ? 'Tác giả Weibo' : 'Tác giả Douyin'));
+    const isInstagram = data.platform === 'instagram';
+    const authorPrefix = isVk ? 'Tác giả VK: ' : (isXhs ? 'Tác giả RedNote: ' : (isWeibo ? 'Tác giả Weibo: ' : (isInstagram ? 'Tác giả Instagram: ' : 'Kênh: ')));
+    const defaultAuthor = isVk ? 'Tác giả VK' : (isXhs ? 'Tác giả RedNote' : (isWeibo ? 'Tác giả Weibo' : (isInstagram ? 'Tác giả Instagram' : 'Tác giả Douyin')));
     metaAuthorName.innerText = authorPrefix + (data.author || defaultAuthor);
     metaPostTime.innerText = '🕒 Đăng lúc: ' + (data.createTime || 'Hôm nay');
     metaBadgeType.innerText = isVk
@@ -508,6 +510,8 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
       ? (data.type === 'video' ? 'RedNote Video' : 'RedNote Ảnh / Note')
       : isWeibo
       ? (data.type === 'video' ? 'Weibo Video' : 'Weibo Ảnh / Post')
+      : isInstagram
+      ? (data.type === 'video' ? 'Instagram Video / Reel' : 'Instagram Ảnh / Post')
       : (data.type === 'note' ? '图集 / Note' : 'Video');
     if (data.avatar) {
       metaAuthorAvatar.src = data.avatar;
