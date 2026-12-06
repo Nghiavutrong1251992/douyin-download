@@ -30,7 +30,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const viewOriginLink = document.getElementById('view-origin-link');
   const checkPublished = document.getElementById('check-published');
   const checkImagesProcessed = document.getElementById('check-images-processed');
-  const btnExportZip = document.getElementById('btn-export-zip');
   const btnDeletePost = document.getElementById('btn-delete-post');
 
   const viewEngCaption = document.getElementById('view-eng-caption');
@@ -118,7 +117,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnGlobalBatchCropWatermark = document.getElementById('btn-global-batch-crop-watermark');
   const btnGlobalBatchCopyToFolder = document.getElementById('btn-global-batch-copy-to-folder');
   const btnGlobalBatchOpenLocation = document.getElementById('btn-global-batch-open-location');
-  const btnGlobalBatchZip = document.getElementById('btn-global-batch-zip');
   const btnGlobalBatchDelete = document.getElementById('btn-global-batch-delete');
   const globalPhotoGrid = document.getElementById('global-photo-grid');
   const globalEmptyState = document.getElementById('global-empty-state');
@@ -132,7 +130,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const basketDrawerBtnCount = document.getElementById('basket-drawer-btn-count');
   const btnBasketCopyToFolder = document.getElementById('btn-basket-copy-to-folder');
   const btnBasketSetFolderName = document.getElementById('btn-basket-set-folder-name');
-  const btnBasketZip = document.getElementById('btn-basket-zip');
   const btnBasketDrawer = document.getElementById('btn-basket-drawer');
   const btnBasketClear = document.getElementById('btn-basket-clear');
   const basketDrawerModal = document.getElementById('basket-drawer-modal');
@@ -143,7 +140,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const drawerFooterStats = document.getElementById('drawer-footer-stats');
   const basketFolderCustomInput = document.getElementById('basket-folder-custom-input');
   const btnDrawerCopyFolder = document.getElementById('btn-drawer-copy-folder');
-  const btnDrawerZip = document.getElementById('btn-drawer-zip');
   const btnDrawerClear = document.getElementById('btn-drawer-clear');
 
   const toastEl = document.getElementById('toast');
@@ -178,6 +174,32 @@ document.addEventListener('DOMContentLoaded', async () => {
   let lastSelectedGlobalKey = null;
   let globalRenderGeneration = 0;
   let globalImageObserver = null;
+  let globalLoadMoreObserver = null;
+  let globalFilteredRenderedCount = 0;
+  let currentGlobalItemMap = new Map();
+  let sidebarLoadMoreObserver = null;
+  let currentSidebarFiltered = [];
+  let sidebarRenderedCount = 0;
+  const SIDEBAR_PAGE_SIZE = 40;
+  const GLOBAL_GRID_PAGE_SIZE = 60;
+
+  function debounce(fn, delay = 180) {
+    let timer = null;
+    return function (...args) {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn.apply(this, args), delay);
+    };
+  }
+
+  function hydratePostCache(p) {
+    if (!p) return;
+    p._authorLower = (p.author || '').toLowerCase();
+    p._descLower = (p.desc || '').toLowerCase();
+    p._engLower = (p.englishCaption || '').toLowerCase();
+    p._provLower = (p.province || '').toLowerCase();
+    p._formattedDate = formatPublishedDate(p);
+    p._postTs = getReliablePostTimestamp(p) || (p.savedAt ? Math.floor(p.savedAt / 1000) : 0);
+  }
 
   // ===== INITIAL LOAD =====
   DouyinFiles.getDirectoryInfo().catch(() => {});
@@ -215,6 +237,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             DouyinDB.updateProvince(p.id, detected).catch(() => {});
           }
         }
+        hydratePostCache(p);
       });
       updateFilterCounts();
       updateGlobalCounts();
@@ -240,85 +263,149 @@ document.addEventListener('DOMContentLoaded', async () => {
     countPublishedEl.innerText = publishedCount;
   }
 
-  // ===== RENDER SIDEBAR =====
+  // ===== RENDER SIDEBAR (INFINITE SCROLL + EVENT DELEGATION) =====
+  function buildSidebarCardElement(post) {
+    const card = document.createElement('div');
+    card.className = `post-card-item ${activePost && activePost.id === post.id ? 'active' : ''}`;
+    card.dataset.postId = String(post.id);
+
+    const thumbUrl = (post.images && post.images.length > 0 && (post.images[0].thumbnailDataUrl || post.images[0].dataUrl)) ||
+                     post.thumbUrl || post.avatar || '../icons/icon48.png';
+
+    const isPub = post.status === 'published';
+    let selectedCountForPost = 0;
+    const imgs = post.images || [];
+    for (let i = 0; i < imgs.length; i++) {
+      if (selectedGlobalKeys.has(`${post.id}__${i}`)) selectedCountForPost++;
+    }
+
+    card.innerHTML = `
+      <img class="card-thumb" src="${thumbUrl}" alt="Thumbnail" loading="lazy" decoding="async" />
+      <div class="card-details">
+        <div class="card-title" title="${escapeHtml(post.desc || '')}">${escapeHtml(post.desc || '(Không có tiêu đề)')}</div>
+        <div class="card-sub-row">
+          <span class="card-author">@${escapeHtml(post.author || 'Tác giả')}</span>
+          <span class="card-meta-right">
+            ${selectedCountForPost > 0 ? `<span class="card-badge selected-photos-badge" title="Đã chọn ${selectedCountForPost} ảnh">🧺 ${selectedCountForPost}</span>` : ''}
+            ${post.imageProcessed ? `<span class="card-badge done-dot" title="Đã xử lý">✓</span>` : ''}
+            <span class="card-count">${imgs.length} ảnh</span>
+          </span>
+        </div>
+      </div>
+    `;
+    return card;
+  }
+
+  function appendNextSidebarPage() {
+    if (sidebarRenderedCount >= currentSidebarFiltered.length) return;
+    const oldSentinel = postsListEl.querySelector('.sidebar-load-sentinel');
+    if (oldSentinel) oldSentinel.remove();
+
+    const fragment = document.createDocumentFragment();
+    const end = Math.min(sidebarRenderedCount + SIDEBAR_PAGE_SIZE, currentSidebarFiltered.length);
+    for (let i = sidebarRenderedCount; i < end; i++) {
+      fragment.appendChild(buildSidebarCardElement(currentSidebarFiltered[i]));
+    }
+    sidebarRenderedCount = end;
+
+    if (sidebarRenderedCount < currentSidebarFiltered.length) {
+      const sentinel = document.createElement('div');
+      sentinel.className = 'sidebar-load-sentinel';
+      sentinel.style.cssText = 'height:24px;width:100%;flex-shrink:0;';
+      fragment.appendChild(sentinel);
+      postsListEl.appendChild(fragment);
+      if (sidebarLoadMoreObserver) sidebarLoadMoreObserver.observe(sentinel);
+    } else {
+      postsListEl.appendChild(fragment);
+    }
+  }
+
+  // Event delegation for sidebar cards (attached once)
+  postsListEl.addEventListener('click', async (e) => {
+    const card = e.target.closest('.post-card-item');
+    if (!card) return;
+    const postId = card.dataset.postId;
+    const post = allPosts.find(p => String(p.id) === postId);
+    if (!post) return;
+
+    if (e.target.closest('.folder-name-badge, .btn-card-add-folder')) {
+      e.stopPropagation();
+      await editPostFolderName(post);
+      return;
+    }
+    selectPost(post);
+  });
+
+  postsListEl.addEventListener('contextmenu', async (e) => {
+    const card = e.target.closest('.post-card-item');
+    if (!card || e.target.closest('.card-thumb')) return;
+    const postId = card.dataset.postId;
+    const post = allPosts.find(p => String(p.id) === postId);
+    if (!post) return;
+    e.preventDefault();
+    await editPostFolderName(post);
+  });
+
+  function syncSidebarActiveState() {
+    const activeId = activePost ? String(activePost.id) : '';
+    postsListEl.querySelectorAll('.post-card-item.active').forEach(el => {
+      if (el.dataset.postId !== activeId) el.classList.remove('active');
+    });
+    if (activeId) {
+      const target = postsListEl.querySelector(`.post-card-item[data-post-id="${CSS.escape(activeId)}"]`);
+      if (target) target.classList.add('active');
+    }
+  }
+
   function renderSidebarList() {
+    if (sidebarLoadMoreObserver) sidebarLoadMoreObserver.disconnect();
     postsListEl.innerHTML = '';
 
-    const filtered = allPosts.filter(p => {
+    const q = searchQuery ? searchQuery.toLowerCase() : '';
+    const provTarget = selectedProvince !== 'all' && selectedProvince !== '__none__' ? selectedProvince.toLowerCase() : '';
+
+    currentSidebarFiltered = allPosts.filter(p => {
       // Filter status
       if (currentFilter === 'pending' && p.status === 'published') return false;
       if (currentFilter === 'published' && p.status !== 'published') return false;
       if (selectedProvince !== 'all') {
         if (selectedProvince === '__none__' && p.province) return false;
-        if (selectedProvince !== '__none__' && (p.province || '').toLowerCase() !== selectedProvince.toLowerCase()) return false;
+        if (provTarget && (p._provLower ?? (p.province || '').toLowerCase()) !== provTarget) return false;
       }
       if (selectedMonth !== 'all' && getPostMonthKey(p) !== selectedMonth) return false;
       if (selectedImageProcess === 'processed' && !p.imageProcessed) return false;
       if (selectedImageProcess === 'unprocessed' && p.imageProcessed) return false;
       // Search query
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        const authorMatch = (p.author || '').toLowerCase().includes(q);
-        const titleMatch = (p.desc || '').toLowerCase().includes(q);
-        const engMatch = (p.englishCaption || '').toLowerCase().includes(q);
-        const provinceMatch = (p.province || '').toLowerCase().includes(q);
+      if (q) {
+        const authorMatch = (p._authorLower ?? (p.author || '').toLowerCase()).includes(q);
+        const titleMatch = (p._descLower ?? (p.desc || '').toLowerCase()).includes(q);
+        const engMatch = (p._engLower ?? (p.englishCaption || '').toLowerCase()).includes(q);
+        const provinceMatch = (p._provLower ?? (p.province || '').toLowerCase()).includes(q);
         const tagMatch = (p.images || []).some(image => (image.tags || []).some(tag => tag.toLowerCase().includes(q)));
         if (!authorMatch && !titleMatch && !engMatch && !tagMatch && !provinceMatch) return false;
       }
       return true;
     });
 
-    if (filtered.length === 0) {
+    if (currentSidebarFiltered.length === 0) {
       emptySidebarEl.classList.remove('hidden');
-    } else {
-      emptySidebarEl.classList.add('hidden');
+      sidebarRenderedCount = 0;
+      return;
     }
+    emptySidebarEl.classList.add('hidden');
+    sidebarRenderedCount = 0;
 
-    filtered.forEach(post => {
-      const card = document.createElement('div');
-      card.className = `post-card-item ${activePost && activePost.id === post.id ? 'active' : ''}`;
-
-      const thumbUrl = (post.images && post.images.length > 0 && (post.images[0].thumbnailDataUrl || post.images[0].dataUrl)) ||
-                       post.thumbUrl || post.avatar || '../icons/icon48.png';
-
-      const isPub = post.status === 'published';
-      const selectedCountForPost = (post.images || []).filter((_, idx) => selectedGlobalKeys.has(`${post.id}__${idx}`)).length;
-
-      card.innerHTML = `
-        <img class="card-thumb" src="${thumbUrl}" alt="Thumbnail" loading="lazy" decoding="async" />
-        <div class="card-details">
-          <div class="card-title" title="${escapeHtml(post.desc || '')}">${escapeHtml(post.desc || '(Không có tiêu đề)')}</div>
-          <div class="card-author">@${escapeHtml(post.author || 'Tác giả')}</div>
-          <div class="card-date">📅 ${escapeHtml(formatPublishedDate(post))}</div>
-          <div class="card-bottom-row">
-            <div class="card-statuses">
-              <span class="card-badge ${isPub ? 'published' : 'pending'}">${isPub ? 'Đã đăng' : 'Chưa đăng'}</span>
-              ${post.folderName ? `<span class="card-badge folder-name-badge" title="Tên thư mục: ${escapeHtml(post.folderName)} (Bấm để đổi tên)">📁 ${escapeHtml(post.folderName)}</span>` : `<span class="card-badge btn-card-add-folder" title="Bấm để đặt tên thư mục bài viết">+ Folder</span>`}
-              ${post.province ? `<span class="card-badge province" title="Tỉnh thành">📍 ${escapeHtml(post.province)}</span>` : ''}
-              ${selectedCountForPost > 0 ? `<span class="card-badge selected-photos-badge" title="Đã chọn ${selectedCountForPost} ảnh từ bài này">🧺 ${selectedCountForPost} ảnh</span>` : ''}
-              <span class="card-badge ${post.imageProcessed ? 'processed' : 'unprocessed'}">${post.imageProcessed ? '✓ Đã xử lý' : 'Chưa xử lý'}</span>
-            </div>
-            <span class="card-count">${(post.images || []).length} ảnh</span>
-          </div>
-        </div>
-      `;
-
-      const folderBadge = card.querySelector('.folder-name-badge, .btn-card-add-folder');
-      if (folderBadge) {
-        folderBadge.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          await editPostFolderName(post);
-        });
+    sidebarLoadMoreObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          sidebarLoadMoreObserver.unobserve(entry.target);
+          appendNextSidebarPage();
+          break;
+        }
       }
-      card.addEventListener('contextmenu', async (e) => {
-        if (e.target.closest('.card-thumb')) return;
-        e.preventDefault();
-        await editPostFolderName(post);
-      });
+    }, { root: postsListEl.parentElement, rootMargin: '300px 0px' });
 
-      card.addEventListener('click', () => selectPost(post));
-      postsListEl.appendChild(card);
-    });
+    appendNextSidebarPage();
   }
 
   // ===== SELECT AND DISPLAY POST =====
@@ -340,15 +427,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     emptyStateEl.classList.add('hidden');
     postViewEl.classList.remove('hidden');
 
-    // Update active highlight in sidebar
-    document.querySelectorAll('.post-card-item').forEach(el => el.classList.remove('active'));
-    renderSidebarList();
+    // Update active highlight in sidebar (no full DOM rebuild!)
+    syncSidebarActiveState();
 
     // Fill header
-    viewAuthor.innerText = post.author ? `@${post.author}` : (post.platform === 'weibo' ? 'Tác giả Weibo' : (post.platform === 'vk' ? 'Tác giả VK' : (post.platform === 'rednote' ? 'Tác giả RedNote' : 'Tác giả Douyin')));
+    viewAuthor.innerText = post.author ? `@${post.author}` : (post.platform === 'weibo' ? 'Tác giả Weibo' : (post.platform === 'instagram' ? 'Tác giả Instagram' : (post.platform === 'vk' ? 'Tác giả VK' : (post.platform === 'rednote' ? 'Tác giả RedNote' : 'Tác giả Douyin'))));
     viewAvatar.src = post.avatar || '../icons/icon48.png';
-    viewTime.innerText = `📅 Ngày tác giả đăng: ${formatPublishedDate(post)}${post.publishDateManual ? ' (thủ công)' : ''}`;
-    viewImgCount.innerText = `🖼️ ${(post.images || []).length} ảnh JPG`;
+    viewTime.innerText = formatPublishedDate(post);
+    viewImgCount.innerText = `${(post.images || []).length} ảnh`;
     updateProvinceBadge();
     updateFolderBadge();
 
@@ -362,6 +448,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         viewOriginLink.innerText = '🔗 Xem link VK gốc';
       } else if (srcUrl.includes('weibo.com') || srcUrl.includes('weibo.cn') || srcUrl.includes('sinaimg') || srcUrl.includes('t.cn')) {
         viewOriginLink.innerText = '🔗 Xem link Weibo gốc';
+      } else if (srcUrl.includes('instagram.com')) {
+        viewOriginLink.innerText = '🔗 Xem link Instagram gốc';
       } else {
         viewOriginLink.innerText = '🔗 Xem link Douyin gốc';
       }
@@ -387,10 +475,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function updateStatusBadge(isPub) {
     if (isPub) {
-      viewBadgeStatus.innerText = '✅ Đã đăng FB';
+      viewBadgeStatus.innerText = '✅ Đã đăng';
       viewBadgeStatus.className = 'badge-status status-published';
     } else {
-      viewBadgeStatus.innerText = '⏳ Chưa đăng FB';
+      viewBadgeStatus.innerText = '⏳ Chưa đăng';
       viewBadgeStatus.className = 'badge-status status-pending';
     }
   }
@@ -463,7 +551,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   btnCopyFb?.addEventListener('click', () => {
     navigator.clipboard.writeText(viewEngCaption.value);
-    showToast('📋 Đã sao chép bài đăng Facebook vào bộ nhớ tạm!');
+    showToast('📋 Đã sao chép caption tiếng Anh vào bộ nhớ tạm!');
   });
 
   btnCopyZh?.addEventListener('click', () => {
@@ -479,7 +567,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       activePost.englishCaption = cleaned;
       DouyinDB.savePost(activePost);
     }
-    showToast('🏷️ Đã xóa toàn bộ hashtag khỏi bài Facebook!');
+    showToast('🏷️ Đã xóa toàn bộ hashtag khỏi caption tiếng Anh!');
   });
 
   btnStripHashtagsZh?.addEventListener('click', () => {
@@ -603,18 +691,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             <img class="photo-img" alt="Ảnh ${idx + 1}" loading="lazy" decoding="async" />
             <input class="image-select-checkbox" type="checkbox" ${isSelected ? 'checked' : ''} aria-label="Chọn ảnh ${idx + 1}">
             <span class="photo-index-tag">#${idx + 1}</span>
-            <div class="photo-tags">${renderTagChips(imgObj.tags)}</div>
             <div class="photo-actions-overlay">
-              <button type="button" class="btn-photo-action fav-img-btn ${imgObj.favorite ? 'favorited' : ''}" title="${imgObj.favorite ? 'Bỏ yêu thích' : 'Yêu thích'}" aria-label="Yêu thích">⭐</button>
-              <button type="button" class="btn-photo-action view-img-btn" title="Xem ảnh lớn" aria-label="Xem ảnh lớn">👁</button>
-              <button type="button" class="btn-photo-action tag-img-btn" title="Gắn tag" aria-label="Gắn tag">🏷</button>
-              <button type="button" class="btn-photo-action copy-img-btn" title="Sao chép ảnh" aria-label="Sao chép ảnh">📋</button>
-              <button type="button" class="btn-photo-action open-loc-img-btn" title="Mở vị trí file trong thư mục" aria-label="Mở vị trí file">📂</button>
-              <a class="btn-photo-action dl-img-btn" href="#" download="${imgObj.filename || `photo_${idx + 1}.jpg`}" title="Tải ảnh" aria-label="Tải ảnh">⬇</a>
-              <button type="button" class="btn-photo-action delete-img-btn" title="Xóa ảnh" aria-label="Xóa ảnh">🗑</button>
+              <button type="button" class="btn-photo-action view-img-btn" title="Xem ảnh lớn" aria-label="Xem ảnh lớn">👁 Xem</button>
+              <button type="button" class="btn-photo-action copy-img-btn" title="Sao chép ảnh" aria-label="Sao chép ảnh">📋 Copy</button>
+              <button type="button" class="btn-photo-action delete-img-btn" title="Xóa ảnh" aria-label="Xóa ảnh">🗑 Xóa</button>
             </div>
           </div>
-          <div class="photo-file-name" title="${escapeHtml(imgObj.filename || `photo_${idx + 1}.jpg`)}">${escapeHtml(imgObj.filename || `photo_${idx + 1}.jpg`)}</div>
         `;
 
         const photo = card.querySelector('.photo-img');
@@ -642,37 +724,17 @@ document.addEventListener('DOMContentLoaded', async () => {
           openImageContextMenu(e.clientX, e.clientY, idx);
         });
 
-        card.querySelector('.fav-img-btn')?.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          await toggleImageFavorite(activePost.id, idx);
-        });
-
-        card.querySelector('.view-img-btn').addEventListener('click', (e) => {
+        card.querySelector('.view-img-btn')?.addEventListener('click', (e) => {
           e.stopPropagation();
           openLightbox(idx);
         });
 
-        card.querySelector('.copy-img-btn').addEventListener('click', async (e) => {
+        card.querySelector('.copy-img-btn')?.addEventListener('click', async (e) => {
           e.stopPropagation();
           await copyImageToClipboard(imgSrc);
         });
 
-        card.querySelector('.tag-img-btn').addEventListener('click', async (e) => {
-          e.stopPropagation();
-          await editImageTags(idx);
-        });
-
-        card.querySelector('.open-loc-img-btn')?.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          await openImageInFolderLocation(imgObj, activePost, idx);
-        });
-
-        card.querySelector('.dl-img-btn').addEventListener('click', (e) => {
-          e.stopPropagation();
-          e.currentTarget.href = imgSrc;
-        });
-
-        card.querySelector('.delete-img-btn').addEventListener('click', async (e) => {
+        card.querySelector('.delete-img-btn')?.addEventListener('click', async (e) => {
           e.stopPropagation();
           await deleteImage(idx);
         });
@@ -1447,7 +1509,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const directoryInfo = await DouyinFiles.getDirectoryInfo();
       if (!directoryInfo.configured) return 'not-configured';
       if (directoryInfo.permission !== 'granted') return 'no-permission';
-      const path = await DouyinFiles.savePost(activePost, { requestPermission: false });
+      const path = await DouyinFiles.savePost(activePost, { requestPermission: false, forceOverwriteImages: true });
       return path ? 'synced' : 'failed';
     } catch (error) {
       const errorMsg = error?.name ? `${error.name}: ${error.message || '(không có chi tiết)'}` : (error?.message || String(error));
@@ -1634,10 +1696,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const text = viewEngCaption.value.trim();
     if (!text) return;
     navigator.clipboard.writeText(text).then(() => {
-      showToast('📋 Đã copy bài đăng Facebook vào bộ nhớ tạm!');
+      showToast('📋 Đã copy caption tiếng Anh vào bộ nhớ tạm!');
       btnCopyFb.querySelector('span').innerText = '✅ Đã copy xong!';
       setTimeout(() => {
-        btnCopyFb.querySelector('span').innerText = '📋 Copy bài đăng Facebook';
+        btnCopyFb.querySelector('span').innerText = '📋 Copy caption tiếng Anh';
       }, 1500);
     });
   });
@@ -1677,7 +1739,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         await navigator.clipboard.write([
           new ClipboardItem({ 'image/png': pngBlob })
         ]);
-        showToast('🖼️ Đã sao chép ảnh! Bạn có thể nhấn Ctrl+V để dán trực tiếp lên Facebook.');
+        showToast('🖼️ Đã sao chép ảnh vào bộ nhớ tạm! (Ctrl+V để dán)');
       }, 'image/png');
     } catch (err) {
       console.error('Lỗi copy ảnh:', err);
@@ -1685,15 +1747,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // ===== DOWNLOAD ALL JPG AS ZIP =====
+  // ===== DOWNLOAD ALL JPG INDIVIDUALLY =====
   btnDownloadAllJpg.addEventListener('click', async () => {
     if (!activePost || !activePost.images || activePost.images.length === 0) return;
-    await exportPostZip(activePost);
-  });
-
-  btnExportZip.addEventListener('click', async () => {
-    if (!activePost) return;
-    await exportPostZip(activePost);
+    let post = activePost;
+    if (!post.images[0]?.dataUrl) {
+      post = await DouyinDB.getPost(post.id) || post;
+    }
+    const imgs = post.images || [];
+    showToast(`⬇ Đang tải ${imgs.length} ảnh JPG về máy...`);
+    for (let i = 0; i < imgs.length; i++) {
+      const item = imgs[i];
+      if (!item?.dataUrl) continue;
+      const a = document.createElement('a');
+      a.href = item.dataUrl;
+      a.download = item.filename || `photo_${String(i + 1).padStart(2, '0')}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      if (i < imgs.length - 1) await new Promise(r => setTimeout(r, 150));
+    }
+    showToast(`✅ Đã gửi tải ${imgs.length} ảnh JPG!`);
   });
 
   btnSaveToFolder.addEventListener('click', async () => {
@@ -1708,59 +1782,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       btnSaveToFolder.disabled = false;
     }
   });
-
-  async function exportPostZip(post) {
-    if (!post) return;
-    if (!post.images?.[0]?.dataUrl) {
-      post = await DouyinDB.getPost(post.id) || post;
-    }
-    showToast('📦 Đang nén toàn bộ ảnh JPG và nội dung thành ZIP...');
-    const zip = new JSZip();
-    const imgFolder = zip.folder('images');
-
-    // Add images
-    for (let i = 0; i < (post.images || []).length; i++) {
-      const item = post.images[i];
-      if (item.dataUrl) {
-        const base64Data = item.dataUrl.split(',')[1];
-        imgFolder.file(item.filename || `photo_${i + 1}.jpg`, base64Data, { base64: true });
-      }
-    }
-
-    // Add caption txt
-    const txt = [
-      '========================================',
-      '  FACEBOOK POST (ENGLISH)',
-      '========================================',
-      '',
-      post.englishCaption || '',
-      '',
-      '',
-      '========================================',
-      '  CHINESE CAPTION',
-      '========================================',
-      '',
-      post.desc || '',
-      '',
-      `Kênh: ${post.author || 'N/A'}`,
-      `Thời gian: ${post.createTime || 'N/A'}`,
-      `Nguồn: ${post.sourceUrl || post.url || ''}`
-    ].join('\n');
-    zip.file('post_facebook.txt', txt);
-    zip.file('notes.txt', post.notes || '');
-
-    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const folderName = post.folderName || (typeof DouyinFiles !== 'undefined' ? DouyinFiles.getPostFolderName(post) : (post.desc || 'douyin_post').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, '_').slice(0, 30));
-    a.download = `[Offline]_${folderName}.zip`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    showToast('✅ Đã tải xong file ZIP!');
-  }
 
   // ===== DELETE POST =====
   btnDeletePost.addEventListener('click', async () => {
@@ -1816,11 +1837,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         let restoredPosts = 0;
         let restoredImages = 0;
 
-        await DouyinFiles.importAllStreaming({
+        const result = await DouyinFiles.importAllStreaming({
           requestPermission: true,
+          incremental: true,
           onProgress: ({ current, total, folderName }) => {
             btnViewerScanDisk.innerText = `⏳ ${current}/${total}...`;
-            showToast(`⏳ Đang đọc ${current}/${total}: ${folderName.slice(0, 25)}...`, 2000);
+            if (current === 1 || current % 10 === 0 || current === total) {
+              showToast(`⏳ Đang quét ${current}/${total}: ${folderName.slice(0, 25)}...`, 1500);
+            }
           },
           onPost: async (post, current, total) => {
             btnViewerScanDisk.innerText = `⏳ Lưu ${current}/${total}...`;
@@ -1831,22 +1855,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         await refreshPostsList();
-        showToast(`✅ Đã nạp thành công ${restoredPosts} bài viết (${restoredImages} ảnh)!`, 5000);
+        const updatedMeta = result?.updatedMetaCount || 0;
+        const skipped = result?.skippedCount || 0;
+        showToast(`✅ Quét xong: +${restoredPosts} bài mới (${restoredImages} ảnh), cập nhật chữ ${updatedMeta} bài, bỏ qua ${skipped} bài cũ!`, 5000);
       } catch (err) {
         if (err.name !== 'AbortError') {
           showToast(`❌ Lỗi quét thư mục: ${err.message}`, 5000);
         }
       } finally {
         btnViewerScanDisk.disabled = false;
-        btnViewerScanDisk.innerText = '📁 Quét thư mục máy tính';
+        btnViewerScanDisk.innerText = '📁 Quét thư mục';
       }
     });
   }
 
-  // ===== SEARCH & FILTERS =====
+  // ===== SEARCH & FILTERS (DEBOUNCED) =====
+  const debouncedRenderSidebar = debounce(() => renderSidebarList(), 180);
   searchInput.addEventListener('input', () => {
     searchQuery = searchInput.value.trim();
-    renderSidebarList();
+    debouncedRenderSidebar();
   });
 
   monthFilter.addEventListener('change', () => {
@@ -1859,9 +1886,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderSidebarList();
   });
 
+  const debouncedRenderImagesGrid = debounce(() => {
+    if (activePost) renderImagesGrid(activePost.images || []);
+  }, 160);
   imageTagSearch.addEventListener('input', () => {
     imageTagQuery = imageTagSearch.value.trim().toLowerCase();
-    if (activePost) renderImagesGrid(activePost.images || []);
+    debouncedRenderImagesGrid();
   });
 
   filterChips.forEach(chip => {
@@ -2116,23 +2146,30 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ===== HƯỚNG A: GET FILTERED GLOBAL IMAGES =====
   function getFilteredGlobalImages() {
     const list = [];
-    allPosts.forEach(post => {
-      const postProv = post.province || detectProvinceFromText((post.desc || '') + ' ' + (post.englishCaption || ''));
-      (post.images || []).forEach((img, idx) => {
+    for (let pIdx = 0; pIdx < allPosts.length; pIdx++) {
+      const post = allPosts[pIdx];
+      const postProv = post.province || '';
+      const postAuthor = post.author || 'Tác giả';
+      const postTitle = post.desc || '';
+      const postAvatar = post.avatar || '../icons/icon48.png';
+      const postDate = post._formattedDate || formatPublishedDate(post);
+      const postTimestamp = post._postTs || getReliablePostTimestamp(post) || (post.savedAt ? Math.floor(post.savedAt / 1000) : 0);
+      const imgs = post.images || [];
+      for (let idx = 0; idx < imgs.length; idx++) {
         list.push({
           postId: post.id,
           province: postProv,
-          postAuthor: post.author || 'Tác giả',
-          postTitle: post.desc || '',
-          postAvatar: post.avatar || '../icons/icon48.png',
-          postDate: formatPublishedDate(post),
-          postTimestamp: getReliablePostTimestamp(post) || (post.savedAt ? Math.floor(post.savedAt / 1000) : 0),
+          postAuthor,
+          postTitle,
+          postAvatar,
+          postDate,
+          postTimestamp,
           imageIndex: idx,
-          image: img,
+          image: imgs[idx],
           key: `${post.id}__${idx}`
         });
-      });
-    });
+      }
+    }
 
     let filtered = list;
 
@@ -2195,21 +2232,190 @@ document.addEventListener('DOMContentLoaded', async () => {
     return filtered;
   }
 
-  // ===== HƯỚNG A: RENDER GLOBAL PHOTO GRID =====
+  // ===== HƯỚNG A: RENDER GLOBAL PHOTO GRID (INFINITE SCROLL + EVENT DELEGATION) =====
   let currentFilteredGlobalImages = [];
+  const globalPendingSources = new WeakMap();
+
+  function buildGlobalPhotoCard(item) {
+    const { imageIndex, image: imgObj, key } = item;
+    const imgSrc = imgObj.thumbnailDataUrl || imgObj.dataUrl;
+    const isSelected = selectedGlobalKeys.has(key);
+    const isFav = Boolean(imgObj.favorite);
+
+    const card = document.createElement('div');
+    card.className = `global-photo-card ${isSelected ? 'selected' : ''}`;
+    card.dataset.key = key;
+
+    card.innerHTML = `
+      <div class="global-card-thumb-wrap">
+        <input type="checkbox" class="global-card-checkbox" ${isSelected ? 'checked' : ''} aria-label="Chọn ảnh">
+        <img class="global-card-thumb" alt="${escapeHtml(imgObj.filename || `photo_${imageIndex + 1}.jpg`)}" loading="lazy" decoding="async" />
+        <div class="global-card-actions-overlay">
+          <button type="button" class="btn-card-action view-btn" title="Xem ảnh lớn">👁</button>
+          <button type="button" class="btn-card-action copy-btn" title="Sao chép ảnh">📋</button>
+        </div>
+      </div>
+      <div class="global-card-meta">
+        <div class="global-card-author-info">
+          <img class="global-card-avatar" src="${item.postAvatar}" alt="Avatar" loading="lazy" decoding="async">
+          <span class="global-card-author" title="@${escapeHtml(item.postAuthor)}: ${escapeHtml(item.postTitle)}">@${escapeHtml(item.postAuthor)}</span>
+        </div>
+        <button type="button" class="btn-jump-post" title="Mở bài viết gốc">🔗 Bài</button>
+      </div>
+    `;
+
+    const photo = card.querySelector('.global-card-thumb');
+    globalPendingSources.set(photo, imgSrc);
+    if (globalImageObserver) globalImageObserver.observe(photo);
+    return card;
+  }
+
+  function appendNextGlobalPhotoPage(renderGen) {
+    if (renderGen !== globalRenderGeneration) return;
+    if (globalFilteredRenderedCount >= currentFilteredGlobalImages.length) return;
+
+    const oldSentinel = globalPhotoGrid.querySelector('.global-grid-sentinel');
+    if (oldSentinel) oldSentinel.remove();
+
+    const fragment = document.createDocumentFragment();
+    const end = Math.min(globalFilteredRenderedCount + GLOBAL_GRID_PAGE_SIZE, currentFilteredGlobalImages.length);
+    for (let i = globalFilteredRenderedCount; i < end; i++) {
+      fragment.appendChild(buildGlobalPhotoCard(currentFilteredGlobalImages[i]));
+    }
+    globalFilteredRenderedCount = end;
+
+    if (globalFilteredRenderedCount < currentFilteredGlobalImages.length) {
+      const sentinel = document.createElement('div');
+      sentinel.className = 'global-grid-sentinel';
+      sentinel.style.cssText = 'grid-column: 1 / -1; height: 40px; display: flex; align-items: center; justify-content: center; color: var(--text-muted); font-size: 12px;';
+      sentinel.textContent = `Đang hiển thị ${globalFilteredRenderedCount} / ${currentFilteredGlobalImages.length} ảnh — cuộn xuống để tải thêm...`;
+      fragment.appendChild(sentinel);
+      globalPhotoGrid.appendChild(fragment);
+      if (globalLoadMoreObserver) globalLoadMoreObserver.observe(sentinel);
+    } else {
+      globalPhotoGrid.appendChild(fragment);
+    }
+  }
+
+  // Event delegation on globalPhotoGrid (attached once, O(1) item lookup)
+  globalPhotoGrid.addEventListener('click', async (e) => {
+    const card = e.target.closest('.global-photo-card');
+    if (!card) return;
+    const key = card.dataset.key;
+    const entry = currentGlobalItemMap.get(key);
+    if (!entry) return;
+    const { item, index: filteredIdx } = entry;
+    const { postId, imageIndex, image: imgObj } = item;
+    const imgSrc = imgObj.thumbnailDataUrl || imgObj.dataUrl;
+
+    if (e.target.closest('.global-card-checkbox')) {
+      e.stopPropagation();
+      toggleGlobalImageSelected(key, e.shiftKey);
+      return;
+    }
+    if (e.target.closest('.favorite-star-btn')) {
+      e.stopPropagation();
+      await toggleImageFavorite(postId, imageIndex);
+      return;
+    }
+    const provBadge = e.target.closest('.global-card-province-badge');
+    if (provBadge) {
+      e.stopPropagation();
+      globalActiveProvince = item.province;
+      renderGlobalProvinceCloud();
+      renderGlobalPhotoGrid();
+      return;
+    }
+    if (e.target.closest('.view-btn')) {
+      e.stopPropagation();
+      openLightbox(filteredIdx, currentFilteredGlobalImages);
+      return;
+    }
+    if (e.target.closest('.tag-btn')) {
+      e.stopPropagation();
+      await editGlobalImageTags(postId, imageIndex);
+      return;
+    }
+    if (e.target.closest('.copy-btn')) {
+      e.stopPropagation();
+      await copyImageToClipboard(imgSrc);
+      return;
+    }
+    if (e.target.closest('.open-loc-btn')) {
+      e.stopPropagation();
+      const post = allPosts.find(p => p.id === postId);
+      await openImageInFolderLocation(imgObj, post, imageIndex);
+      return;
+    }
+    const dlBtn = e.target.closest('.dl-btn');
+    if (dlBtn) {
+      e.stopPropagation();
+      dlBtn.href = imgSrc;
+      return;
+    }
+    const tagEl = e.target.closest('.global-card-tag[data-tag]');
+    if (tagEl) {
+      e.stopPropagation();
+      globalActiveTag = tagEl.dataset.tag;
+      renderGlobalTagCloud();
+      renderGlobalPhotoGrid();
+      return;
+    }
+    if (e.target.closest('.btn-jump-post')) {
+      e.stopPropagation();
+      jumpToPost(postId);
+      return;
+    }
+    if (e.target.closest('.global-card-thumb-wrap')) {
+      toggleGlobalImageSelected(key, e.shiftKey);
+    }
+  });
+
+  globalPhotoGrid.addEventListener('dblclick', (e) => {
+    const thumbWrap = e.target.closest('.global-card-thumb-wrap');
+    if (!thumbWrap) return;
+    if (e.target.closest('.favorite-star-btn, .global-card-actions-overlay, .global-card-checkbox, .global-card-province-badge')) return;
+    const card = thumbWrap.closest('.global-photo-card');
+    if (!card) return;
+    const entry = currentGlobalItemMap.get(card.dataset.key);
+    if (entry) {
+      openLightbox(entry.index, currentFilteredGlobalImages);
+    }
+  });
+
+  globalPhotoGrid.addEventListener('contextmenu', (e) => {
+    const card = e.target.closest('.global-photo-card');
+    if (!card) return;
+    const key = card.dataset.key;
+    const entry = currentGlobalItemMap.get(key);
+    if (!entry) return;
+    e.preventDefault();
+    if (!selectedGlobalKeys.has(key)) {
+      setGlobalImageSelected(key, true);
+    }
+    openImageContextMenu(e.clientX, e.clientY, entry.item.imageIndex, key);
+  });
 
   function renderGlobalPhotoGrid() {
     const renderGen = ++globalRenderGeneration;
     if (globalImageObserver) globalImageObserver.disconnect();
+    if (globalLoadMoreObserver) globalLoadMoreObserver.disconnect();
 
     currentFilteredGlobalImages = getFilteredGlobalImages();
-    const totalCount = currentFilteredGlobalImages.length;
-    const uniquePostsCount = new Set(currentFilteredGlobalImages.map(item => item.postId)).size;
+    currentGlobalItemMap = new Map();
+    const uniquePosts = new Set();
+    for (let i = 0; i < currentFilteredGlobalImages.length; i++) {
+      const item = currentFilteredGlobalImages[i];
+      currentGlobalItemMap.set(item.key, { item, index: i });
+      uniquePosts.add(item.postId);
+    }
 
-    globalVisibleCount.innerText = `Hiển thị ${totalCount} ảnh (từ ${uniquePostsCount} bài viết)`;
+    const totalCount = currentFilteredGlobalImages.length;
+    globalVisibleCount.innerText = `Hiển thị ${totalCount} ảnh (từ ${uniquePosts.size} bài viết)`;
 
     if (totalCount === 0) {
       globalPhotoGrid.innerHTML = '';
+      globalFilteredRenderedCount = 0;
       globalEmptyState.classList.remove('hidden');
       if (globalSearchQuery || globalActiveTag || globalFilter !== 'all' || globalSelectedPostId !== 'all') {
         globalEmptyMsg.innerText = 'Không có bức ảnh nào khớp với bộ lọc đang chọn. Thử bấm đặt lại bộ lọc bên dưới.';
@@ -2222,174 +2428,32 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     globalEmptyState.classList.add('hidden');
     globalPhotoGrid.innerHTML = '';
+    globalFilteredRenderedCount = 0;
 
-    const pendingSources = new WeakMap();
     globalImageObserver = new IntersectionObserver((entries, observer) => {
-      entries.forEach(entry => {
-        if (!entry.isIntersecting) return;
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (!entry.isIntersecting) continue;
         const img = entry.target;
-        const source = pendingSources.get(img);
+        const source = globalPendingSources.get(img);
         if (source) img.src = source;
-        pendingSources.delete(img);
+        globalPendingSources.delete(img);
         observer.unobserve(img);
-      });
+      }
     }, { rootMargin: '600px 0px' });
 
-    let nextIndex = 0;
-    const renderBatch = () => {
-      if (renderGen !== globalRenderGeneration) return;
-
-      const fragment = document.createDocumentFragment();
-      const batchEnd = Math.min(nextIndex + 12, totalCount);
-
-      for (; nextIndex < batchEnd; nextIndex++) {
-        const item = currentFilteredGlobalImages[nextIndex];
-        const { postId, imageIndex, image: imgObj, key } = item;
-        const imgSrc = imgObj.thumbnailDataUrl || imgObj.dataUrl;
-        const isSelected = selectedGlobalKeys.has(key);
-        const isFav = Boolean(imgObj.favorite);
-
-        const card = document.createElement('div');
-        card.className = `global-photo-card ${isSelected ? 'selected' : ''}`;
-        card.dataset.key = key;
-
-        card.innerHTML = `
-          <div class="global-card-thumb-wrap">
-            <input type="checkbox" class="global-card-checkbox" ${isSelected ? 'checked' : ''} aria-label="Chọn ảnh">
-            <button type="button" class="favorite-star-btn ${isFav ? 'favorited' : ''}" title="${isFav ? 'Bỏ yêu thích' : '⭐ Thêm vào ảnh yêu thích'}" aria-label="Yêu thích">⭐</button>
-            ${item.province ? `<span class="global-card-province-badge" title="Lọc theo tỉnh thành: ${escapeHtml(item.province)}" data-province="${escapeHtml(item.province)}">📍 ${escapeHtml(item.province)}</span>` : ''}
-            <img class="global-card-thumb" alt="${escapeHtml(imgObj.filename || `photo_${imageIndex + 1}.jpg`)}" loading="lazy" decoding="async" />
-            <div class="global-card-actions-overlay">
-              <button type="button" class="btn-card-action view-btn" title="Xem ảnh lớn">👁</button>
-              <button type="button" class="btn-card-action tag-btn" title="Gắn tag">🏷</button>
-              <button type="button" class="btn-card-action copy-btn" title="Sao chép ảnh">📋</button>
-              <button type="button" class="btn-card-action open-loc-btn" title="Mở vị trí file trong thư mục">📂</button>
-              <a class="btn-card-action dl-btn" href="#" download="${escapeHtml(imgObj.filename || `photo_${imageIndex + 1}.jpg`)}" title="Tải ảnh">⬇</a>
-            </div>
-          </div>
-          <div class="global-card-tags">
-            ${(imgObj.tags || []).slice(0, 3).map(t => `<span class="global-card-tag" data-tag="${escapeHtml(t)}">#${escapeHtml(t)}</span>`).join('')}
-            ${(imgObj.tags || []).length > 3 ? `<span class="global-card-tag" title="${escapeHtml((imgObj.tags || []).map(t => `#${t}`).join(' '))}">+${imgObj.tags.length - 3}</span>` : ''}
-          </div>
-          <div class="global-card-meta">
-            <div class="global-card-filename" title="${escapeHtml(imgObj.filename || `photo_${imageIndex + 1}.jpg`)}">${escapeHtml(imgObj.filename || `photo_${imageIndex + 1}.jpg`)}</div>
-            <div class="global-card-source-row">
-              <div class="global-card-author-info">
-                <img class="global-card-avatar" src="${item.postAvatar}" alt="Avatar">
-                <span class="global-card-author" title="@${escapeHtml(item.postAuthor)}: ${escapeHtml(item.postTitle)}">@${escapeHtml(item.postAuthor)}</span>
-              </div>
-              <button type="button" class="btn-jump-post" title="Chuyển sang Quản lý bài viết và mở bài này">🔗 Đến bài</button>
-            </div>
-          </div>
-        `;
-
-        const photo = card.querySelector('.global-card-thumb');
-        pendingSources.set(photo, imgSrc);
-        globalImageObserver.observe(photo);
-
-        // Checkbox toggle
-        const checkbox = card.querySelector('.global-card-checkbox');
-        checkbox.addEventListener('click', (e) => {
-          e.stopPropagation();
-          toggleGlobalImageSelected(key, e.shiftKey);
-        });
-
-        // Click on thumbnail to toggle select, dblclick for lightbox
-        card.querySelector('.global-card-thumb-wrap').addEventListener('click', (e) => {
-          if (e.target.closest('.favorite-star-btn') || e.target.closest('.global-card-actions-overlay') || e.target.closest('.global-card-checkbox') || e.target.closest('.global-card-province-badge')) return;
-          toggleGlobalImageSelected(key, e.shiftKey);
-        });
-
-        card.querySelector('.global-card-thumb-wrap').addEventListener('dblclick', (e) => {
-          if (e.target.closest('.favorite-star-btn') || e.target.closest('.global-card-actions-overlay') || e.target.closest('.global-card-checkbox') || e.target.closest('.global-card-province-badge')) return;
-          const currentFilteredIdx = currentFilteredGlobalImages.findIndex(i => i.key === key);
-          if (currentFilteredIdx !== -1) {
-            openLightbox(currentFilteredIdx, currentFilteredGlobalImages);
-          }
-        });
-
-        // Click on province badge -> filter by province
-        const provBadge = card.querySelector('.global-card-province-badge');
-        if (provBadge) {
-          provBadge.addEventListener('click', (e) => {
-            e.stopPropagation();
-            globalActiveProvince = item.province;
-            renderGlobalProvinceCloud();
-            renderGlobalPhotoGrid();
-          });
+    globalLoadMoreObserver = new IntersectionObserver((entries) => {
+      for (let i = 0; i < entries.length; i++) {
+        if (entries[i].isIntersecting) {
+          globalLoadMoreObserver.unobserve(entries[i].target);
+          appendNextGlobalPhotoPage(renderGen);
+          break;
         }
-
-        // Star Favorite Button (Hướng C)
-        const starBtn = card.querySelector('.favorite-star-btn');
-        starBtn.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          await toggleImageFavorite(postId, imageIndex);
-        });
-
-        // Overlay actions
-        card.querySelector('.view-btn').addEventListener('click', (e) => {
-          e.stopPropagation();
-          const currentFilteredIdx = currentFilteredGlobalImages.findIndex(i => i.key === key);
-          if (currentFilteredIdx !== -1) {
-            openLightbox(currentFilteredIdx, currentFilteredGlobalImages);
-          }
-        });
-
-        card.querySelector('.tag-btn').addEventListener('click', async (e) => {
-          e.stopPropagation();
-          await editGlobalImageTags(postId, imageIndex);
-        });
-
-        card.querySelector('.copy-btn').addEventListener('click', async (e) => {
-          e.stopPropagation();
-          await copyImageToClipboard(imgSrc);
-        });
-
-        card.querySelector('.open-loc-btn')?.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          const post = allPosts.find(p => p.id === postId);
-          await openImageInFolderLocation(imgObj, post, imageIndex);
-        });
-
-        card.querySelector('.dl-btn').addEventListener('click', (e) => {
-          e.stopPropagation();
-          e.currentTarget.href = imgSrc;
-        });
-
-        // Context Menu on right click (Menu chuột phải)
-        card.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          if (!selectedGlobalKeys.has(key)) {
-            setGlobalImageSelected(key, true);
-          }
-          openImageContextMenu(e.clientX, e.clientY, imageIndex, key);
-        });
-
-        // Tag click in card -> fast filter by tag (Hướng B)
-        card.querySelectorAll('.global-card-tag[data-tag]').forEach(tagEl => {
-          tagEl.addEventListener('click', (e) => {
-            e.stopPropagation();
-            globalActiveTag = tagEl.dataset.tag;
-            renderGlobalTagCloud();
-            renderGlobalPhotoGrid();
-          });
-        });
-
-        // Jump to source post
-        card.querySelector('.btn-jump-post').addEventListener('click', (e) => {
-          e.stopPropagation();
-          jumpToPost(postId);
-        });
-
-        fragment.appendChild(card);
       }
+    }, { rootMargin: '900px 0px' });
 
-      globalPhotoGrid.appendChild(fragment);
-      if (nextIndex < totalCount) requestAnimationFrame(renderBatch);
-      else syncGlobalBatchToolbar();
-    };
-
-    renderBatch();
+    appendNextGlobalPhotoPage(renderGen);
+    syncGlobalBatchToolbar();
   }
 
   // ===== HƯỚNG C: TOGGLE FAVORITE =====
@@ -2519,7 +2583,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       btnGlobalBatchCopyToFolder.innerText = count ? `⚡ Xuất folder ảnh tạm (${count})` : '⚡ Xuất folder ảnh tạm';
     }
     if (btnGlobalBatchOpenLocation) btnGlobalBatchOpenLocation.disabled = count === 0;
-    if (btnGlobalBatchZip) btnGlobalBatchZip.disabled = count === 0;
     if (btnGlobalBatchDelete) btnGlobalBatchDelete.disabled = count === 0;
   }
 
@@ -2797,9 +2860,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     showToast(`🏷️ Đã gắn ${tags.length} tag cho ${selectedGlobalKeys.size} ảnh`);
   });
 
-  // Batch ZIP Download
-  btnGlobalBatchZip?.addEventListener('click', exportSelectedPhotosZip);
-
   // ===== GOM VÀ COPY TOÀN BỘ ẢNH ĐÃ CHỌN RA THƯ MỤC TẠM THỜI =====
   async function copySelectedImagesToNewFolder(e) {
     // Nếu chưa chọn trong giỏ toàn cục nhưng có chọn trong bài viết hiện tại
@@ -2978,77 +3038,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     showToast(`🎉 Đã copy xong ${totalCount} ảnh vào "${cleanFolderName}" và mở thư mục!`);
   }
 
-  // ===== TẢI ZIP TỔNG HỢP TOÀN BỘ ẢNH ĐÃ CHỌN =====
-  async function exportSelectedPhotosZip() {
-    if (!selectedGlobalKeys.size) {
-      showToast('⚠️ Chưa chọn ảnh nào để tải ZIP.');
-      return;
-    }
-    const totalCount = selectedGlobalKeys.size;
-    showToast(`📦 Đang nén ${totalCount} ảnh đã chọn thành file ZIP...`);
-    const zip = new JSZip();
-    const imgFolder = zip.folder('images');
-    let count = 0;
-    const postCache = new Map();
-    const usedFilenames = new Set();
-    const textLogs = [];
-
-    for (const key of selectedGlobalKeys) {
-      const [postId, idxStr] = key.split('__');
-      const idx = Number(idxStr);
-      if (!postCache.has(postId)) {
-        const full = await DouyinDB.getPost(postId);
-        if (full) postCache.set(postId, full);
-      }
-      const post = postCache.get(postId) || allPosts.find(p => p.id === postId);
-      if (post && post.images && post.images[idx]) {
-        const imgObj = post.images[idx];
-        const dataUrl = imgObj.dataUrl || imgObj.thumbnailDataUrl;
-        const base64Data = (dataUrl || '').split(',')[1];
-        if (base64Data) {
-          let originalName = imgObj.filename || `photo_${count + 1}.jpg`;
-          originalName = originalName.replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_');
-          let ext = '.jpg';
-          let namePart = originalName;
-          const dotIdx = originalName.lastIndexOf('.');
-          if (dotIdx !== -1) {
-            ext = originalName.slice(dotIdx);
-            namePart = originalName.slice(0, dotIdx);
-          }
-          let finalName = originalName;
-          if (usedFilenames.has(finalName)) {
-            const authorSafe = (post.author || 'douyin').replace(/[<>:"/\\|?*\u0000-\u001F\s]/g, '_');
-            finalName = `${authorSafe}_${namePart}${ext}`;
-          }
-          let c = 2;
-          while (usedFilenames.has(finalName)) {
-            finalName = `${namePart}_${c}${ext}`;
-            c++;
-          }
-          usedFilenames.add(finalName);
-
-          imgFolder.file(finalName, base64Data, { base64: true });
-          count++;
-
-          textLogs.push(`[Ảnh ${count}] ${finalName}\n  Tác giả: @${post.author || 'N/A'}\n  Nguồn: ${post.sourceUrl || post.url || 'N/A'}\n  Tags: ${(imgObj.tags || []).join(', ')}\n  Caption FB: ${(post.englishCaption || '').slice(0, 150)}...\n`);
-        }
-      }
-    }
-
-    zip.file('danh_sach_anh.txt', textLogs.join('\n'));
-
-    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `[Douyin_Gom_${count}_Photos].zip`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    showToast(`✅ Đã tải xong ZIP chứa ${count} ảnh!`);
-  }
-
   // ===== SELECTION BASKET BAR & DRAWER UTILITIES =====
   function updateBasketBar() {
     if (!selectionBasketBar) return;
@@ -3151,8 +3140,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Hook up basket bar & drawer buttons
   btnBasketCopyToFolder?.addEventListener('click', copySelectedImagesToNewFolder);
   btnDrawerCopyFolder?.addEventListener('click', copySelectedImagesToNewFolder);
-  btnBasketZip?.addEventListener('click', exportSelectedPhotosZip);
-  btnDrawerZip?.addEventListener('click', exportSelectedPhotosZip);
   btnBasketDrawer?.addEventListener('click', openBasketDrawer);
   btnCloseBasketDrawer?.addEventListener('click', closeBasketDrawer);
   basketDrawerBackdrop?.addEventListener('click', closeBasketDrawer);
@@ -3223,10 +3210,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     await setBatchProvinceForSelected();
   });
 
+  const debouncedRenderGlobalPhotoGrid = debounce(() => renderGlobalPhotoGrid(), 180);
   globalSearchInput.addEventListener('input', () => {
     globalSearchQuery = globalSearchInput.value.trim();
     btnClearGlobalSearch.classList.toggle('hidden', !globalSearchQuery);
-    renderGlobalPhotoGrid();
+    debouncedRenderGlobalPhotoGrid();
   });
 
   btnClearGlobalSearch.addEventListener('click', () => {
@@ -3423,6 +3411,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (value === null) return;
     const clean = value.trim();
     post.province = clean;
+    hydratePostCache(post);
+    const summaryPost = allPosts.find(p => p.id === post.id);
+    if (summaryPost && summaryPost !== post) {
+      summaryPost.province = clean;
+      hydratePostCache(summaryPost);
+    }
     const full = await DouyinDB.getPost(post.id);
     if (full) {
       full.province = clean;
@@ -3454,7 +3448,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     for (const pid of affectedPostIds) {
       const post = allPosts.find(p => p.id === pid);
-      if (post) post.province = target;
+      if (post) {
+        post.province = target;
+        hydratePostCache(post);
+      }
       const full = await DouyinDB.getPost(pid);
       if (full) {
         full.province = target;

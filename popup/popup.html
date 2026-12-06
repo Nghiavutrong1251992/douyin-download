@@ -3,9 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Douyin to Facebook Auto-Pilot</title>
+  <title>Media Offline Studio</title>
   <link rel="stylesheet" href="popup.css">
-  <script src="../lib/jszip.min.js"></script>
   <script src="../lib/db.js"></script>
   <script src="../lib/filesystem.js"></script>
 </head>
@@ -20,14 +19,13 @@
           </svg>
         </div>
         <div>
-          <h1 class="app-title">Douyin → FB Pilot</h1>
-          <span class="app-subtitle">Auto-Scrape HD & DeepSeek AI</span>
+          <h1 class="app-title">Media Offline Studio</h1>
+          <span class="app-subtitle">Auto-Scrape HD & Offline Manager</span>
         </div>
       </div>
       <div class="nav-tabs">
         <button id="tab-extract-btn" class="tab-btn active" data-tab="tab-extract">Trích xuất</button>
         <button id="tab-library-btn" class="tab-btn" data-tab="tab-library">Kho (<span id="library-count">0</span>)</button>
-        <button id="tab-fanpages-btn" class="tab-btn" data-tab="tab-fanpages">Fanpages</button>
         <button id="tab-settings-btn" class="tab-btn" data-tab="tab-settings">Cài đặt</button>
       </div>
     </header>
@@ -36,16 +34,16 @@
     <main id="tab-extract" class="tab-content active">
       <!-- Input Card -->
       <section class="card input-card">
-        <label for="douyin-input" class="card-label">Dán link hoặc văn bản chia sẻ từ Douyin / VK / RedNote / Weibo:</label>
+        <label for="douyin-input" class="card-label">Dán link hoặc văn bản chia sẻ từ Douyin / VK / RedNote / Weibo / Instagram:</label>
         <div class="input-wrapper">
-          <textarea id="douyin-input" placeholder="Ví dụ: Douyin https://v.douyin.com/..., VK https://vk.com/..., RedNote https://xhslink.com/..., hoặc Weibo https://weibo.com/..."></textarea>
+          <textarea id="douyin-input" placeholder="Ví dụ: Douyin https://v.douyin.com/..., VK https://vk.com/..., RedNote https://xhslink.com/..., Weibo https://weibo.com/..., hoặc Instagram https://www.instagram.com/p/..."></textarea>
         </div>
         <div class="action-row">
           <button id="btn-parse-link" class="btn btn-primary">
             <svg viewBox="0 0 24 24" class="btn-icon"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
             <span>Phân tích & Lấy dữ liệu</span>
           </button>
-          <button id="btn-grab-active-tab" class="btn btn-secondary" title="Lấy nhanh bài đang mở trên tab Douyin, VK, RedNote hoặc Weibo hiện tại">
+          <button id="btn-grab-active-tab" class="btn btn-secondary" title="Lấy nhanh bài đang mở trên tab Douyin, VK, RedNote, Weibo hoặc Instagram hiện tại">
             <svg viewBox="0 0 24 24" class="btn-icon"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
             <span>Tab hiện tại</span>
           </button>
@@ -94,7 +92,7 @@
           </div>
         </div>
 
-        <!-- Captions & DeepSeek AI -->
+        <!-- Caption -->
         <div class="card">
           <div class="caption-block">
             <div class="caption-header">
@@ -106,30 +104,12 @@
             </div>
             <textarea id="original-caption" class="caption-box" rows="3"></textarea>
           </div>
-
-          <div class="ai-action-bar">
-            <button id="btn-deepseek-translate" class="btn btn-ai">
-              <svg viewBox="0 0 24 24" class="btn-icon"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
-              <span>✨ Dịch & Viết lại bằng DeepSeek AI</span>
-            </button>
-          </div>
-
-          <div class="caption-block">
-            <div class="caption-header">
-              <span class="badge badge-english">Post tiếng Anh (Chuẩn Nuôi Fanpage)</span>
-              <div style="display:flex;gap:8px;">
-                <button id="btn-strip-hashtags-en" class="btn-link" title="Xóa toàn bộ hashtag (#tag) khỏi bài tiếng Anh" style="color:var(--accent-cyan);font-weight:600;">🏷️ Xóa hashtag</button>
-                <button id="btn-copy-english" class="btn-link">Copy</button>
-              </div>
-            </div>
-            <textarea id="english-caption" class="caption-box highlight-box" rows="7" placeholder="Nội dung bài viết tiếng Anh sẽ xuất hiện ở đây... Bạn có thể chỉnh sửa tự do."></textarea>
-          </div>
         </div>
 
-        <!-- Export & Fanpage Ready Actions -->
+        <!-- Export & Offline Actions -->
         <div class="card export-card">
           <div class="export-actions">
-            <!-- PRIMARY ACTION: Save & Open Offline Tab (NO DOWNLOAD/UNZIP NEEDED) -->
+            <!-- PRIMARY ACTION: Save & Open Offline Tab -->
             <button id="btn-save-and-view" class="btn btn-emerald" title="Tự động convert ảnh sang JPG sạch, lưu vào trình duyệt và mở ngay một Tab xem offline cực đẹp!">
               <svg viewBox="0 0 24 24" class="btn-icon"><path d="M14 3L12.59 4.41L15.17 7H7C5.34 7 4 8.34 4 10V17H6V10C6 9.45 6.45 9 7 9H15.17L12.59 11.59L14 13L19 8L14 3ZM20 19H4V21H20V19Z"/></svg>
               <span>⚡ Lưu & Mở xem Offline ngay (Tab mới)</span>
@@ -137,13 +117,9 @@
 
             <!-- Secondary Actions -->
             <div class="secondary-actions-row">
-              <button id="btn-open-studio" class="btn btn-secondary-download" title="Mở Studio quản lý toàn bộ các bài viết đã lưu">
+              <button id="btn-open-studio" class="btn btn-secondary-download" style="flex:1;" title="Mở Studio quản lý toàn bộ các bài viết đã lưu">
                 <svg viewBox="0 0 24 24" class="btn-icon-sm"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z"/></svg>
                 <span>Mở Kho Studio</span>
-              </button>
-              <button id="btn-save-offline-package" class="btn btn-secondary-download" title="Tải file ZIP về máy nếu muốn lưu trữ ra ổ đĩa">
-                <svg viewBox="0 0 24 24" class="btn-icon-sm"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>
-                <span>Tải file ZIP</span>
               </button>
             </div>
           </div>
@@ -161,7 +137,7 @@
             <button id="btn-clear-library" class="btn-link text-danger">Xóa tất cả</button>
           </div>
         </div>
-        <p class="helper-text mb-2">Các bài viết đã lưu để xem lại offline, copy caption hoặc đăng lên Facebook sau.</p>
+        <p class="helper-text mb-2">Các bài viết đã lưu để xem lại offline, copy caption và quản lý ảnh.</p>
         <div id="library-list" class="library-list">
           <!-- Dynamically populated from IndexedDB -->
         </div>
@@ -173,45 +149,8 @@
       </div>
     </main>
 
-    <!-- TAB 3: FACEBOOK FANPAGES -->
-    <main id="tab-fanpages" class="tab-content">
-      <div class="card fanpage-manager">
-        <div class="card-header-flex">
-          <div>
-            <h2 class="section-title">Quản lý Facebook Fanpage</h2>
-            <p class="helper-text">Kết nối và quản lý nhiều Fanpage. Token được giữ tại Cloudflare, không lưu trong extension.</p>
-          </div>
-          <button id="btn-refresh-fanpages" class="btn-icon-only" title="Làm mới danh sách">↻</button>
-        </div>
-
-        <div id="facebook-connection-status" class="connection-status disconnected">
-          <span class="status-dot"></span>
-          <span>Chưa kết nối Cloudflare/Facebook</span>
-        </div>
-
-        <button id="btn-connect-facebook" class="btn btn-fb-connect btn-full">
-          <span>ⓕ Kết nối Facebook và thêm Fanpage</span>
-        </button>
-
-        <div id="fanpage-list" class="fanpage-list"></div>
-        <div id="fanpage-empty" class="library-empty">
-          <div class="empty-icon">📣</div>
-          <p class="empty-title">Chưa có Fanpage nào</p>
-          <small class="empty-sub">Cấu hình địa chỉ Cloudflare Worker, sau đó kết nối tài khoản Facebook quản lý Page.</small>
-        </div>
-      </div>
-    </main>
-
-    <!-- TAB 4: SETTINGS -->
+    <!-- TAB 3: SETTINGS -->
     <main id="tab-settings" class="tab-content">
-      <div class="card">
-        <h2 class="section-title">Kết nối Cloudflare</h2>
-        <div class="form-group">
-          <label for="setting-facebook-worker">Cloudflare Worker URL:</label>
-          <input type="url" id="setting-facebook-worker" class="form-input" placeholder="https://douyin-fb-api.ten-ban.workers.dev">
-          <small class="helper-text">Backend OAuth Facebook và token Fanpage. Không nhập Facebook token vào đây.</small>
-        </div>
-      </div>
 
       <div class="card">
         <h2 class="section-title">Thư mục ảnh Offline</h2>
@@ -222,35 +161,6 @@
           <button id="btn-sync-offline-folder" class="btn btn-secondary">↻ Đồng bộ kho</button>
           <button id="btn-restore-offline-folder" class="btn btn-secondary">♻ Khôi phục kho</button>
         </div>
-      </div>
-
-      <div class="card">
-        <h2 class="section-title">Cấu hình DeepSeek API</h2>
-        
-        <div class="form-group">
-          <label for="setting-deepseek-key">DeepSeek API Key:</label>
-          <input type="password" id="setting-deepseek-key" class="form-input" placeholder="sk-...">
-          <small class="helper-text">Lấy API key tại: <a href="https://platform.deepseek.com" target="_blank">platform.deepseek.com</a></small>
-        </div>
-
-        <div class="form-group">
-          <label for="setting-deepseek-model">Model AI:</label>
-          <select id="setting-deepseek-model" class="form-input">
-            <option value="deepseek-chat">deepseek-chat (Nhanh & Tối ưu văn phong du lịch)</option>
-            <option value="deepseek-reasoner">deepseek-reasoner (Suy luận sâu)</option>
-          </select>
-        </div>
-
-        <div class="form-group">
-          <label for="setting-system-prompt">Prompt dịch thuật & Tạo bài đăng Facebook:</label>
-          <textarea id="setting-system-prompt" class="form-input" rows="7"></textarea>
-          <small class="helper-text">Prompt này định hình cách DeepSeek AI viết bài Facebook bằng tiếng Anh chuẩn SEO, cuốn hút.</small>
-        </div>
-
-        <button id="btn-save-settings" class="btn btn-primary btn-full">
-          <span>Lưu cấu hình</span>
-        </button>
-        <div id="save-status" class="save-status"></div>
       </div>
     </main>
   <!-- Modal Debug / Log Viewer -->

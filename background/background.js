@@ -1,6 +1,6 @@
 // Background Service Worker (Manifest V3)
 // Core responsibility: Handle image downloading with correct headers,
-// background post processing, DeepSeek translation, and cross-origin fetching
+// background post processing, and cross-origin fetching
 
 try {
   importScripts('../lib/db.js');
@@ -15,28 +15,6 @@ if (chrome.sidePanel?.setPanelBehavior) {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })
     .catch((error) => console.warn('[Douyin→FB] Cannot configure side panel:', error));
 }
-
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.get(['deepseekApiKey', 'deepseekModel', 'systemPromptTemplate'], (res) => {
-    if (!res.deepseekModel) {
-      chrome.storage.local.set({ deepseekModel: 'deepseek-chat' });
-    }
-    if (!res.systemPromptTemplate) {
-      chrome.storage.local.set({
-        systemPromptTemplate: `You are an expert social media manager for Facebook Travel and Lifestyle Fanpages.
-Your task is to translate and creatively adapt this Chinese Douyin caption into an engaging English Facebook post.
-Format the output as follows:
-1. 🌟 Catchy Hook with emojis (Grab attention)
-2. 📖 Engaging Story / Experience (Describing the destination, beauty, and emotional vibe)
-3. 📍 Key Highlights / Location Info
-4. ✈️ Call to Action (e.g. "Save for your next trip!", "Tag a travel buddy!")
-5. 🏷️ 5-8 Viral English Hashtags (Replace all Chinese hashtags with relevant English travel hashtags).
-
-Keep tone enthusiastic, inspiring, and authentic. Output ONLY the ready-to-publish Facebook post.`
-      });
-    }
-  });
-});
 
 // ============ IN-MEMORY DIAGNOSTIC LOG BUFFER ============
 globalThis.__DIAGNOSTIC_LOGS__ = globalThis.__DIAGNOSTIC_LOGS__ || [];
@@ -84,7 +62,11 @@ async function fetchImageAsBlob(imageUrl) {
                   url.includes('weibo.com') ||
                   url.includes('weibo.cn');
 
-  const platformName = isXhs ? 'RedNote' : isVk ? 'VK' : isWeibo ? 'Weibo' : 'Douyin';
+  const isInstagram = url.includes('cdninstagram.com') ||
+                      url.includes('fbcdn.net') ||
+                      url.includes('instagram.com');
+
+  const platformName = isXhs ? 'RedNote' : isVk ? 'VK' : isWeibo ? 'Weibo' : isInstagram ? 'Instagram' : 'Douyin';
   addDiagLog('Fetch', `Bắt đầu nạp ảnh: ${url.substring(0, 75)} (Platform: ${platformName})`);
 
   // Build list of candidate URLs
@@ -147,6 +129,8 @@ async function fetchImageAsBlob(imageUrl) {
       };
       if (isWeibo) {
         fetchHeaders['Referer'] = 'https://weibo.com/';
+      } else if (isInstagram) {
+        fetchHeaders['Referer'] = 'https://www.instagram.com/';
       }
       const response = await fetch(targetUrl, {
         method: 'GET',
@@ -265,7 +249,7 @@ async function backgroundProcessAndSavePost(payload) {
   }
 
   const postId = payload.postId || mediaData.itemId || String(Date.now());
-  const authorName = mediaData.author || (mediaData.platform === 'vk' ? 'Tác giả VK' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'Tác giả RedNote' : (mediaData.platform === 'weibo' ? 'Tác giả Weibo' : 'Tác giả Douyin')));
+  const authorName = mediaData.author || (mediaData.platform === 'vk' ? 'Tác giả VK' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'Tác giả RedNote' : (mediaData.platform === 'weibo' ? 'Tác giả Weibo' : (mediaData.platform === 'instagram' ? 'Tác giả Instagram' : 'Tác giả Douyin'))));
   const total = selectedUrls.length;
 
   let backgroundState = {
@@ -332,6 +316,7 @@ async function backgroundProcessAndSavePost(payload) {
 
   const postRecord = {
     id: postId,
+    platform: mediaData.platform || 'douyin',
     author: authorName,
     authorId: mediaData.authorId || '',
     avatar: avatarDataUrl || mediaData.avatar || '',
@@ -379,7 +364,7 @@ async function backgroundProcessAndSavePost(payload) {
   }).catch(() => {});
 
   if (chrome.notifications?.create) {
-    const platformLabel = mediaData.platform === 'weibo' ? 'Weibo' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'RedNote' : (mediaData.platform === 'vk' ? 'VK' : 'Douyin'));
+    const platformLabel = mediaData.platform === 'weibo' ? 'Weibo' : (mediaData.platform === 'instagram' ? 'Instagram' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'RedNote' : (mediaData.platform === 'vk' ? 'VK' : 'Douyin')));
     chrome.notifications.create({
       type: 'basic',
       iconUrl: 'icons/icon128.png',
@@ -395,39 +380,6 @@ async function backgroundProcessAndSavePost(payload) {
   }
 
   return postRecord;
-}
-
-// ============ DEEPSEEK API TRANSLATION ============
-async function translateWithDeepSeek(apiKey, model, systemPrompt, originalText) {
-  if (!apiKey) {
-    throw new Error('Chưa cấu hình DeepSeek API Key. Vui lòng vào Cài đặt để nhập API Key.');
-  }
-
-  const endpoint = 'https://api.deepseek.com/chat/completions';
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model: model || 'deepseek-chat',
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: `Original Chinese Caption:\n"""${originalText}"""\n\nPlease translate and rewrite it into an engaging English Facebook post.` }
-      ],
-      temperature: 0.7
-    })
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Lỗi DeepSeek API (${response.status}): ${errText}`);
-  }
-
-  const result = await response.json();
-  const output = result.choices?.[0]?.message?.content || '';
-  return output.trim();
 }
 
 // ============ MESSAGE LISTENER ============
@@ -446,7 +398,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
-  // Fetch image as base64 (for ZIP packaging)
+  // Fetch image as base64
   if (request.type === 'FETCH_IMAGE_BASE64') {
     addDiagLog('IPC', `Nhận yêu cầu FETCH_IMAGE_BASE64: ${request.url ? request.url.substring(0, 70) : 'n/a'}`);
     fetchImageAsBase64(request.url)
@@ -486,18 +438,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     const isVk = request.url && (request.url.includes('userapi.com') || request.url.includes('vk.com') || request.url.includes('vk.ru'));
     const isXhs = request.url && (request.url.includes('xhscdn.com') || request.url.includes('xiaohongshu.com') || request.url.includes('rednote.com') || request.url.includes('xhslink.com'));
     const isWeibo = request.url && (request.url.includes('sinaimg.cn') || request.url.includes('weibo.com') || request.url.includes('weibo.cn') || request.url.includes('weibocdn.com'));
-    const defaultFilename = isVk ? 'vk_photo.jpg' : (isXhs ? 'rednote_photo.jpg' : (isWeibo ? 'weibo_photo.jpg' : 'douyin_photo.jpg'));
+    const isInstagram = request.url && (request.url.includes('cdninstagram.com') || request.url.includes('fbcdn.net') || request.url.includes('instagram.com'));
+    const defaultFilename = isVk ? 'vk_photo.jpg' : (isXhs ? 'rednote_photo.jpg' : (isWeibo ? 'weibo_photo.jpg' : (isInstagram ? 'instagram_photo.jpg' : 'douyin_photo.jpg')));
     downloadImageFile(request.url, request.filename || defaultFilename)
       .then(id => sendResponse({ success: true, downloadId: id }))
-      .catch(err => sendResponse({ success: false, error: err.message }));
-    return true;
-  }
-
-  // DeepSeek translation
-  if (request.type === 'CALL_DEEPSEEK_TRANSLATION') {
-    const { apiKey, model, systemPrompt, originalText } = request.payload;
-    translateWithDeepSeek(apiKey, model, systemPrompt, originalText)
-      .then(translation => sendResponse({ success: true, translation }))
       .catch(err => sendResponse({ success: false, error: err.message }));
     return true;
   }

@@ -3,11 +3,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // ===== DOM References =====
   const tabExtractBtn = document.getElementById('tab-extract-btn');
   const tabLibraryBtn = document.getElementById('tab-library-btn');
-  const tabFanpagesBtn = document.getElementById('tab-fanpages-btn');
   const tabSettingsBtn = document.getElementById('tab-settings-btn');
   const tabExtract = document.getElementById('tab-extract');
   const tabLibrary = document.getElementById('tab-library');
-  const tabFanpages = document.getElementById('tab-fanpages');
   const tabSettings = document.getElementById('tab-settings');
 
   const libraryCount = document.getElementById('library-count');
@@ -53,29 +51,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const originalCaptionEl = document.getElementById('original-caption');
-  const englishCaptionEl = document.getElementById('english-caption');
-  const btnDeepseekTranslate = document.getElementById('btn-deepseek-translate');
   const btnCopyOriginal = document.getElementById('btn-copy-original');
-  const btnCopyEnglish = document.getElementById('btn-copy-english');
   const btnStripHashtagsZh = document.getElementById('btn-strip-hashtags-zh');
-  const btnStripHashtagsEn = document.getElementById('btn-strip-hashtags-en');
 
   const btnSaveAndView = document.getElementById('btn-save-and-view');
   const btnOpenStudio = document.getElementById('btn-open-studio');
-  const btnSaveOfflinePackage = document.getElementById('btn-save-offline-package');
 
-  const settingDeepseekKey = document.getElementById('setting-deepseek-key');
-  const settingDeepseekModel = document.getElementById('setting-deepseek-model');
-  const settingSystemPrompt = document.getElementById('setting-system-prompt');
-  const btnSaveSettings = document.getElementById('btn-save-settings');
-  const saveStatus = document.getElementById('save-status');
-  const settingFacebookWorker = document.getElementById('setting-facebook-worker');
-
-  const btnConnectFacebook = document.getElementById('btn-connect-facebook');
-  const btnRefreshFanpages = document.getElementById('btn-refresh-fanpages');
-  const facebookConnectionStatus = document.getElementById('facebook-connection-status');
-  const fanpageList = document.getElementById('fanpage-list');
-  const fanpageEmpty = document.getElementById('fanpage-empty');
   const offlineFolderStatus = document.getElementById('offline-folder-status');
   const btnChooseOfflineFolder = document.getElementById('btn-choose-offline-folder');
   const btnSyncOfflineFolder = document.getElementById('btn-sync-offline-folder');
@@ -91,21 +72,15 @@ document.addEventListener('DOMContentLoaded', () => {
     switchTab('tab-library');
     loadLibrary();
   });
-  tabFanpagesBtn.addEventListener('click', () => {
-    switchTab('tab-fanpages');
-    loadFanpages();
-  });
   tabSettingsBtn.addEventListener('click', () => switchTab('tab-settings'));
 
   function switchTab(target) {
     tabExtractBtn.classList.toggle('active', target === 'tab-extract');
     tabLibraryBtn.classList.toggle('active', target === 'tab-library');
-    tabFanpagesBtn.classList.toggle('active', target === 'tab-fanpages');
     tabSettingsBtn.classList.toggle('active', target === 'tab-settings');
 
     tabExtract.classList.toggle('active', target === 'tab-extract');
     tabLibrary.classList.toggle('active', target === 'tab-library');
-    tabFanpages.classList.toggle('active', target === 'tab-fanpages');
     tabSettings.classList.toggle('active', target === 'tab-settings');
   }
 
@@ -120,17 +95,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // ===== SETTINGS & PERSISTENCE =====
   async function loadSettings() {
     chrome.storage.local.get(
-      ['deepseekApiKey', 'deepseekModel', 'systemPromptTemplate', 'facebookWorkerUrl', 'currentExtractedData', 'lastExtractedAt'],
+      ['currentExtractedData', 'lastExtractedAt'],
       (res) => {
-        if (res.deepseekApiKey) settingDeepseekKey.value = res.deepseekApiKey;
-        if (res.deepseekModel) settingDeepseekModel.value = res.deepseekModel;
-        if (res.facebookWorkerUrl) settingFacebookWorker.value = res.facebookWorkerUrl;
-        if (res.systemPromptTemplate) {
-          settingSystemPrompt.value = res.systemPromptTemplate;
-        } else {
-          settingSystemPrompt.value = getDefaultPrompt();
-        }
-
         // Auto-load recently extracted data (within last 10 min)
         if (res.currentExtractedData && res.currentExtractedData.success && res.lastExtractedAt) {
           const age = Date.now() - res.lastExtractedAt;
@@ -151,165 +117,6 @@ document.addEventListener('DOMContentLoaded', () => {
   loadSettings();
   refreshOfflineFolderStatus();
 
-  function getDefaultPrompt() {
-    return `You are an expert social media manager for Facebook Travel and Lifestyle Fanpages.
-Translate and creatively adapt this Chinese Douyin caption into an engaging English Facebook post.
-Format:
-1. 🌟 Catchy Hook with emojis
-2. 📖 Story & Scenic Highlights (descriptive, wanderlust vibe)
-3. 📍 Key Location / Travel Tips
-4. ✈️ Call to Action (e.g., Save this for your trip / Tag a friend)
-5. 🏷️ 6-8 Viral English Hashtags (replace Chinese hashtags with high-volume English travel tags).
-Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
-  }
-
-  btnSaveSettings.addEventListener('click', async () => {
-    const workerUrl = normalizeWorkerUrl(settingFacebookWorker.value);
-    if (workerUrl) {
-      try {
-        const granted = await chrome.permissions.request({ origins: [`${new URL(workerUrl).origin}/*`] });
-        if (!granted) throw new Error('Bạn chưa cấp quyền kết nối đến Cloudflare Worker.');
-      } catch (error) {
-        saveStatus.innerText = `❌ ${error.message}`;
-        return;
-      }
-    }
-
-    chrome.storage.local.set({
-      deepseekApiKey: settingDeepseekKey.value.trim(),
-      deepseekModel: settingDeepseekModel.value,
-      systemPromptTemplate: settingSystemPrompt.value.trim(),
-      facebookWorkerUrl: workerUrl
-    }, () => {
-      saveStatus.innerText = '✅ Đã lưu cấu hình thành công!';
-      setTimeout(() => { saveStatus.innerText = ''; }, 2500);
-    });
-  });
-
-  // ===== MULTI-FANPAGE MANAGEMENT =====
-  btnConnectFacebook.addEventListener('click', async () => {
-    setFacebookBusy(true, 'Đang mở Facebook...');
-    try {
-      const redirectUrl = chrome.identity.getRedirectURL('facebook');
-      const session = await facebookApi('/v1/facebook/connect-session', {
-        method: 'POST',
-        body: JSON.stringify({ redirectUrl })
-      });
-
-      await chrome.identity.launchWebAuthFlow({ url: session.authUrl, interactive: true });
-      await loadFanpages();
-    } catch (error) {
-      setFacebookStatus('error', error.message || 'Không thể kết nối Facebook.');
-    } finally {
-      setFacebookBusy(false);
-    }
-  });
-
-  btnRefreshFanpages.addEventListener('click', loadFanpages);
-
-  async function loadFanpages() {
-    fanpageList.innerHTML = '';
-    setFacebookStatus('loading', 'Đang kiểm tra kết nối...');
-    try {
-      const result = await facebookApi('/v1/pages');
-      const pages = result.pages || [];
-      fanpageEmpty.classList.toggle('hidden', pages.length > 0);
-      setFacebookStatus('connected', `Đã kết nối ${pages.length} Fanpage`);
-      pages.forEach(renderFanpage);
-    } catch (error) {
-      fanpageEmpty.classList.remove('hidden');
-      setFacebookStatus('error', error.message);
-    }
-  }
-
-  function renderFanpage(page) {
-    const item = document.createElement('div');
-    item.className = `fanpage-item ${page.isDefault ? 'default' : ''}`;
-    item.innerHTML = `
-      <div class="fanpage-avatar">${page.pictureUrl ? `<img src="${escapeHtml(page.pictureUrl)}" alt="">` : 'f'}</div>
-      <div class="fanpage-info">
-        <div class="fanpage-name">${escapeHtml(page.name || 'Facebook Page')}</div>
-        <div class="fanpage-meta">ID: ${escapeHtml(page.pageId)} · <span class="token-${escapeHtml(page.tokenStatus || 'active')}">${page.tokenStatus === 'active' ? 'Token hợp lệ' : 'Cần kết nối lại'}</span></div>
-      </div>
-      <div class="fanpage-actions">
-        <button class="btn-sm-action set-default-page" ${page.isDefault ? 'disabled' : ''}>${page.isDefault ? '✓ Mặc định' : 'Đặt mặc định'}</button>
-        <button class="btn-sm-action text-danger disconnect-page" title="Ngắt kết nối">×</button>
-      </div>
-    `;
-
-    item.querySelector('.set-default-page').addEventListener('click', async () => {
-      await facebookApi(`/v1/pages/${encodeURIComponent(page.pageId)}/default`, { method: 'PUT' });
-      await loadFanpages();
-    });
-    item.querySelector('.disconnect-page').addEventListener('click', async () => {
-      if (!confirm(`Ngắt kết nối Fanpage "${page.name}"?`)) return;
-      await facebookApi(`/v1/pages/${encodeURIComponent(page.pageId)}`, { method: 'DELETE' });
-      await loadFanpages();
-    });
-    fanpageList.appendChild(item);
-  }
-
-  async function facebookApi(path, options = {}) {
-    const stored = await chrome.storage.local.get(['facebookWorkerUrl', 'facebookInstallationId', 'facebookInstallationSecret']);
-    const workerUrl = normalizeWorkerUrl(stored.facebookWorkerUrl || settingFacebookWorker.value);
-    if (!workerUrl) throw new Error('Hãy nhập và lưu Cloudflare Worker URL trong Cài đặt.');
-
-    const origin = `${new URL(workerUrl).origin}/*`;
-    if (!await chrome.permissions.contains({ origins: [origin] })) {
-      throw new Error('Hãy lưu Cài đặt để cấp quyền truy cập Cloudflare Worker.');
-    }
-
-    const installationId = stored.facebookInstallationId || crypto.randomUUID();
-    const installationSecret = stored.facebookInstallationSecret || randomSecret();
-    if (!stored.facebookInstallationId || !stored.facebookInstallationSecret) {
-      await chrome.storage.local.set({ facebookInstallationId: installationId, facebookInstallationSecret: installationSecret });
-    }
-
-    await fetch(`${workerUrl}/v1/installations/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ installationId, installationSecret })
-    }).then(assertApiResponse);
-
-    return fetch(`${workerUrl}${path}`, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Install ${installationId}.${installationSecret}`,
-        ...(options.headers || {})
-      }
-    }).then(assertApiResponse);
-  }
-
-  async function assertApiResponse(response) {
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `Cloudflare API lỗi ${response.status}`);
-    return data;
-  }
-
-  function normalizeWorkerUrl(value) {
-    const trimmed = (value || '').trim().replace(/\/+$/, '');
-    if (!trimmed) return '';
-    const url = new URL(trimmed);
-    if (url.protocol !== 'https:') throw new Error('Cloudflare Worker URL phải dùng HTTPS.');
-    return url.origin + url.pathname.replace(/\/+$/, '');
-  }
-
-  function randomSecret() {
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  }
-
-  function setFacebookBusy(busy, text) {
-    btnConnectFacebook.disabled = busy;
-    if (text) setFacebookStatus('loading', text);
-  }
-
-  function setFacebookStatus(type, text) {
-    facebookConnectionStatus.className = `connection-status ${type}`;
-    facebookConnectionStatus.querySelector('span:last-child').innerText = text;
-  }
-
   // ===== OFFLINE FOLDER =====
   btnChooseOfflineFolder.addEventListener('click', async () => {
     try {
@@ -322,19 +129,23 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
 
   btnSyncOfflineFolder.addEventListener('click', async () => {
     btnSyncOfflineFolder.disabled = true;
-    offlineFolderStatus.innerText = '⏳ Đang đồng bộ toàn bộ kho...';
+    offlineFolderStatus.innerText = '⏳ Đang kiểm tra & đồng bộ kho...';
     try {
       const summaries = await DouyinDB.getPostsSummary();
       if (!summaries.length) throw new Error('Kho Offline chưa có bài viết.');
+      const root = await DouyinFiles.getDirectoryHandle(true);
+      if (!root) throw new Error('Chưa chọn thư mục hoặc Chrome cần bạn cấp lại quyền ghi.');
+      const libraryDir = await DouyinFiles.getLibraryDir(root, true);
+      const folderIndex = await DouyinFiles.buildFolderIndex(libraryDir);
       for (let i = 0; i < summaries.length; i++) {
-        offlineFolderStatus.innerText = `⏳ Đang đồng bộ bài ${i + 1}/${summaries.length}...`;
+        offlineFolderStatus.innerText = `⏳ Đang đồng bộ ${i + 1}/${summaries.length}...`;
         const fullPost = await DouyinDB.getPost(summaries[i].id);
         if (fullPost) {
-          await DouyinFiles.savePost(fullPost, { requestPermission: i === 0 });
+          await DouyinFiles.savePost(fullPost, { requestPermission: false, folderIndex });
         }
       }
       const info = await DouyinFiles.getDirectoryInfo();
-      offlineFolderStatus.innerText = `✅ Đã đồng bộ ${summaries.length} bài vào ${info.name}/Douyin_Offline`;
+      offlineFolderStatus.innerText = `✅ Đã đồng bộ xong ${summaries.length} bài vào ${info.name}/Douyin_Offline`;
     } catch (error) {
       offlineFolderStatus.innerText = `❌ ${error.message}`;
     } finally {
@@ -344,7 +155,7 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
 
   btnRestoreOfflineFolder.addEventListener('click', async () => {
     btnRestoreOfflineFolder.disabled = true;
-    offlineFolderStatus.innerText = '⏳ Đang quét thư mục...';
+    offlineFolderStatus.innerText = '⏳ Đang quét nhanh thư mục...';
     try {
       if (!DouyinFiles._handle) await DouyinFiles.chooseDirectory();
       let restoredPosts = 0;
@@ -352,22 +163,27 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
 
       const result = await DouyinFiles.importAllStreaming({
         requestPermission: true,
+        incremental: true,
         onProgress: ({ current, total, folderName }) => {
-          offlineFolderStatus.innerText = `⏳ Đang đọc ${current}/${total}: ${folderName.slice(0, 18)}...`;
+          offlineFolderStatus.innerText = `⏳ Đang quét ${current}/${total}: ${folderName.slice(0, 18)}...`;
         },
         onPost: async (post, current, total) => {
-          offlineFolderStatus.innerText = `⏳ Đang lưu ${current}/${total}: ${(post.author || 'bài viết').slice(0, 15)}...`;
+          offlineFolderStatus.innerText = `⏳ Đang nạp mới ${current}/${total}: ${(post.author || 'bài viết').slice(0, 15)}...`;
           restoredImages += (post.images || []).length;
           await DouyinDB.savePost(post);
           restoredPosts++;
         }
       });
 
-      if (!restoredPosts) throw new Error('Không tìm thấy bài viết hoặc ảnh hợp lệ trong thư mục.');
+      const updatedMeta = result?.updatedMetaCount || 0;
+      const skipped = result?.skippedCount || 0;
+      if (!restoredPosts && !updatedMeta && !skipped) {
+        throw new Error('Không tìm thấy bài viết hoặc ảnh hợp lệ trong thư mục.');
+      }
 
       libraryCount.innerText = String(await DouyinDB.getPostCount());
       const info = await DouyinFiles.getDirectoryInfo();
-      offlineFolderStatus.innerText = `✅ Đã khôi phục ${restoredPosts} bài, ${restoredImages} ảnh từ ${info.name}`;
+      offlineFolderStatus.innerText = `✅ Quét xong ${info.name}: +${restoredPosts} bài mới (${restoredImages} ảnh), cập nhật ${updatedMeta} bài, bỏ qua ${skipped} bài cũ`;
     } catch (error) {
       if (error.name !== 'AbortError') offlineFolderStatus.innerText = `❌ ${error.message}`;
     } finally {
@@ -396,7 +212,7 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
     statusBar.classList.add('hidden');
   }
 
-  // ===== EXTRACT FROM ACTIVE TAB (DOUYIN / VK / REDNOTE / WEIBO) =====
+  // ===== EXTRACT FROM ACTIVE TAB (DOUYIN / VK / REDNOTE / WEIBO / INSTAGRAM) =====
   btnGrabActiveTab.addEventListener('click', () => {
     showStatus('Đang quét nội dung từ tab hiện tại...');
 
@@ -413,10 +229,11 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
         activeTab.url.includes('weibo.com') ||
         activeTab.url.includes('weibo.cn')
       );
+      const isInstagram = activeTab && activeTab.url && activeTab.url.includes('instagram.com');
 
-      if (!activeTab || (!isDouyin && !isVk && !isXhs && !isWeibo)) {
+      if (!activeTab || (!isDouyin && !isVk && !isXhs && !isWeibo && !isInstagram)) {
         hideStatus();
-        alert('Tab hiện tại không phải trang douyin.com, vk.com, xiaohongshu.com / rednote.com hoặc weibo.com.\nHãy mở bài viết trên Douyin, VK, RedNote hoặc Weibo trước!');
+        alert('Tab hiện tại không phải trang douyin.com, vk.com, xiaohongshu.com / rednote.com, weibo.com hoặc instagram.com.\nHãy mở bài viết trên Douyin, VK, RedNote, Weibo hoặc Instagram trước!');
         return;
       }
 
@@ -444,7 +261,7 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
   btnParseLink.addEventListener('click', () => {
     const input = douyinInput.value.trim();
     if (!input) {
-      alert('Vui lòng dán link bài viết Douyin, VK, RedNote hoặc Weibo.');
+      alert('Vui lòng dán link bài viết Douyin, VK, RedNote, Weibo hoặc Instagram.');
       return;
     }
 
@@ -498,8 +315,9 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
     const isVk = data.platform === 'vk';
     const isXhs = data.platform === 'rednote' || data.platform === 'xhs';
     const isWeibo = data.platform === 'weibo';
-    const authorPrefix = isVk ? 'Tác giả VK: ' : (isXhs ? 'Tác giả RedNote: ' : (isWeibo ? 'Tác giả Weibo: ' : 'Kênh: '));
-    const defaultAuthor = isVk ? 'Tác giả VK' : (isXhs ? 'Tác giả RedNote' : (isWeibo ? 'Tác giả Weibo' : 'Tác giả Douyin'));
+    const isInstagram = data.platform === 'instagram';
+    const authorPrefix = isVk ? 'Tác giả VK: ' : (isXhs ? 'Tác giả RedNote: ' : (isWeibo ? 'Tác giả Weibo: ' : (isInstagram ? 'Tác giả IG: ' : 'Kênh: ')));
+    const defaultAuthor = isVk ? 'Tác giả VK' : (isXhs ? 'Tác giả RedNote' : (isWeibo ? 'Tác giả Weibo' : (isInstagram ? 'Tác giả Instagram' : 'Tác giả Douyin')));
     metaAuthorName.innerText = authorPrefix + (data.author || defaultAuthor);
     metaPostTime.innerText = '🕒 Đăng lúc: ' + (data.createTime || 'Hôm nay');
     metaBadgeType.innerText = isVk
@@ -508,6 +326,8 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
       ? (data.type === 'video' ? 'RedNote Video' : 'RedNote Ảnh / Note')
       : isWeibo
       ? (data.type === 'video' ? 'Weibo Video' : 'Weibo Ảnh / Post')
+      : isInstagram
+      ? (data.type === 'video' ? 'IG Video' : 'IG Ảnh / Post')
       : (data.type === 'note' ? '图集 / Note' : 'Video');
     if (data.avatar) {
       metaAuthorAvatar.src = data.avatar;
@@ -518,7 +338,6 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
 
     // Captions
     originalCaptionEl.value = data.desc || data.title || '';
-    englishCaptionEl.value = data.englishCaption || '';
 
     // Image grid
     imageGrid.innerHTML = '';
@@ -653,15 +472,6 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
       videoPreviewWrapper.classList.remove('hidden');
       videoPreview.src = data.videoUrl;
     }
-
-    // Auto-trigger translation if API key is set and no English translation yet
-    if (!englishCaptionEl.value) {
-      chrome.storage.local.get(['deepseekApiKey'], (res) => {
-        if (res.deepseekApiKey && originalCaptionEl.value) {
-          btnDeepseekTranslate.click();
-        }
-      });
-    }
   }
 
   // ===== SELECT / DESELECT ALL =====
@@ -685,57 +495,11 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
     mediaCountLabel.innerText = `Danh sách ảnh HD (Đã chọn 0)`;
   });
 
-  // ===== DEEPSEEK TRANSLATION =====
-  btnDeepseekTranslate.addEventListener('click', () => {
-    const rawText = originalCaptionEl.value.trim();
-    if (!rawText) { alert('Chưa có caption để dịch.'); return; }
-
-    chrome.storage.local.get(['deepseekApiKey', 'deepseekModel', 'systemPromptTemplate'], (settings) => {
-      if (!settings.deepseekApiKey) {
-        alert('Vui lòng cấu hình DeepSeek API Key ở tab "Cài đặt API" trước!');
-        switchTab('tab-settings');
-        return;
-      }
-
-      showStatus('✨ DeepSeek AI đang sáng tạo bài đăng tiếng Anh...');
-      btnDeepseekTranslate.disabled = true;
-
-      chrome.runtime.sendMessage({
-        type: 'CALL_DEEPSEEK_TRANSLATION',
-        payload: {
-          apiKey: settings.deepseekApiKey,
-          model: settings.deepseekModel || 'deepseek-chat',
-          systemPrompt: settings.systemPromptTemplate || getDefaultPrompt(),
-          originalText: rawText
-        }
-      }, (res) => {
-        btnDeepseekTranslate.disabled = false;
-        hideStatus();
-
-        if (res && res.success && res.translation) {
-          englishCaptionEl.value = res.translation;
-          if (currentMediaData) {
-            currentMediaData.englishCaption = res.translation;
-            chrome.storage.local.set({ currentExtractedData: currentMediaData });
-          }
-        } else {
-          alert('Lỗi DeepSeek: ' + (res?.error || 'Không nhận được kết quả dịch.'));
-        }
-      });
-    });
-  });
-
-  // ===== COPY BUTTONS =====
+  // ===== COPY BUTTON =====
   btnCopyOriginal.addEventListener('click', () => {
     navigator.clipboard.writeText(originalCaptionEl.value);
     btnCopyOriginal.innerText = '✅ Đã copy!';
     setTimeout(() => { btnCopyOriginal.innerText = 'Copy'; }, 1500);
-  });
-
-  btnCopyEnglish.addEventListener('click', () => {
-    navigator.clipboard.writeText(englishCaptionEl.value);
-    btnCopyEnglish.innerText = '✅ Đã copy!';
-    setTimeout(() => { btnCopyEnglish.innerText = 'Copy'; }, 1500);
   });
 
   // ===== STRIP / REMOVE HASHTAGS & ALL WEIBO TRACES =====
@@ -796,21 +560,6 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
       const prevText = btnStripHashtagsZh.innerText;
       btnStripHashtagsZh.innerText = '✓ Đã xóa!';
       setTimeout(() => { btnStripHashtagsZh.innerText = prevText; }, 1500);
-    });
-  }
-
-  if (btnStripHashtagsEn) {
-    btnStripHashtagsEn.addEventListener('click', () => {
-      const originalVal = englishCaptionEl.value;
-      const cleaned = stripHashtags(originalVal);
-      englishCaptionEl.value = cleaned;
-      if (currentMediaData) {
-        currentMediaData.englishCaption = cleaned;
-        chrome.storage.local.set({ currentExtractedData: currentMediaData });
-      }
-      const prevText = btnStripHashtagsEn.innerText;
-      btnStripHashtagsEn.innerText = '✓ Đã xóa!';
-      setTimeout(() => { btnStripHashtagsEn.innerText = prevText; }, 1500);
     });
   }
 
@@ -947,7 +696,7 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
       createTimestamp: currentMediaData.createTimestamp || 0,
       desc: originalCaptionEl.value || currentMediaData.desc || '',
       notes: '',
-      englishCaption: englishCaptionEl.value || currentMediaData.englishCaption || '',
+      englishCaption: currentMediaData.englishCaption || '',
       sourceUrl: currentMediaData.url || '',
       images: cleanImages,
       thumbUrl: cleanImages.length > 0 ? cleanImages[0].thumbnailDataUrl : '',
@@ -994,7 +743,7 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
         mediaData: currentMediaData,
         selectedUrls: selectedImageUrls,
         desc: originalCaptionEl.value || currentMediaData.desc || '',
-        englishCaption: englishCaptionEl.value || currentMediaData.englishCaption || '',
+        englishCaption: currentMediaData.englishCaption || '',
         openViewer: true
       }
     }, (res) => {
@@ -1019,93 +768,6 @@ Keep it authentic and exciting. Output ONLY the ready-to-publish post.`;
         alert('Lỗi tải ảnh: ' + (res.error || 'Không xác định'));
       }
     });
-  });
-
-  // ===== ACTION 2: BACKUP ZIP DOWNLOAD (OPTIONAL) =====
-  btnSaveOfflinePackage.addEventListener('click', async () => {
-    if (!currentMediaData) {
-      alert('Chưa có dữ liệu bài viết.');
-      return;
-    }
-    btnSaveOfflinePackage.disabled = true;
-    showStatus('Đang chuẩn bị gói ZIP tải về máy...');
-
-    try {
-      let saved = null;
-      const existingId = currentMediaData.itemId || currentMediaData.id;
-      if (existingId) {
-        saved = await DouyinDB.getPost(existingId);
-      }
-      if (!saved || !saved.images || saved.images.length === 0) {
-        showStatus('Đang nạp ảnh ở chế độ nền...');
-        const res = await new Promise((resolve, reject) => {
-          chrome.runtime.sendMessage({
-            type: 'START_BACKGROUND_SAVE_POST',
-            payload: {
-              mediaData: currentMediaData,
-              selectedUrls: selectedImageUrls,
-              desc: originalCaptionEl.value || currentMediaData.desc || '',
-              englishCaption: englishCaptionEl.value || currentMediaData.englishCaption || '',
-              openViewer: false
-            }
-          }, (r) => {
-            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-            else if (r && r.success) resolve(r.postRecord);
-            else reject(new Error(r?.error || 'Lỗi tải ảnh'));
-          });
-        });
-        saved = res;
-      }
-
-      showStatus('Đang nén file ZIP...');
-      const zip = new JSZip();
-      const imgFolder = zip.folder('images');
-      for (const item of (saved.images || [])) {
-        if (item.dataUrl) {
-          const base64Data = item.dataUrl.split(',')[1];
-          imgFolder.file(item.filename, base64Data, { base64: true });
-        }
-      }
-
-      const txt = [
-        '========================================',
-        '  FACEBOOK POST (ENGLISH)',
-        '========================================',
-        '',
-        saved.englishCaption || '',
-        '',
-        '',
-        '========================================',
-        '  ORIGINAL CHINESE CAPTION',
-        '========================================',
-        '',
-        saved.desc || '',
-        '',
-        `Kênh: ${saved.author}`,
-        `Thời gian: ${saved.createTime}`,
-        `Nguồn: ${saved.sourceUrl}`
-      ].join('\n');
-      zip.file('caption.txt', txt);
-
-      const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
-      const dlUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = dlUrl;
-      const safeTitle = (saved.desc || 'douyin_post').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, '_').slice(0, 30);
-      a.download = `[Offline]_${safeTitle}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(dlUrl);
-
-      hideStatus();
-      btnSaveOfflinePackage.disabled = false;
-      alert('✅ Đã tải file ZIP về máy thành công!');
-    } catch (e) {
-      hideStatus();
-      btnSaveOfflinePackage.disabled = false;
-      alert('Lỗi: ' + e.message);
-    }
   });
 
   // ===== OFFLINE LIBRARY FUNCTIONS =====

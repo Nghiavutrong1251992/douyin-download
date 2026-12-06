@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Douyin to Facebook Auto-Pilot",
-  "version": "1.1.0",
-  "description": "Lấy ảnh HD, video không watermark từ Douyin, VK, RedNote (Xiaohongshu), Weibo (lọc xóa hashtag), dịch & viết lại bằng DeepSeek AI và chuẩn bị đăng lên Facebook Fanpage.",
+  "name": "Media Offline Studio",
+  "version": "1.2.0",
+  "description": "Lấy ảnh HD, video không watermark từ Douyin, VK, RedNote (Xiaohongshu), Weibo, Instagram và lưu trữ quản lý Offline.",
   "permissions": [
     "storage",
     "downloads",
@@ -10,11 +10,7 @@
     "scripting",
     "declarativeNetRequest",
     "sidePanel",
-    "identity",
     "notifications"
-  ],
-  "optional_host_permissions": [
-    "https://*/*"
   ],
   "host_permissions": [
     "*://*.douyin.com/*",
@@ -44,14 +40,15 @@
     "*://*.sinaimg.cn/*",
     "*://*.weibocdn.com/*",
     "*://t.cn/*",
-    "https://api.deepseek.com/*",
-    "https://graph.facebook.com/*"
+    "*://*.instagram.com/*",
+    "*://*.cdninstagram.com/*",
+    "*://*.fbcdn.net/*"
   ],
   "background": {
     "service_worker": "background/background.js"
   },
   "action": {
-    "default_title": "Mở Douyin → FB ở sidebar",
+    "default_title": "Mở Media Offline Studio ở sidebar",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
@@ -100,6 +97,14 @@
         "*://*.weibo.cn/*"
       ],
       "js": ["content/weibo_content.js"],
+      "css": ["content/content.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.instagram.com/*"
+      ],
+      "js": ["content/ig_content.js"],
       "css": ["content/content.css"],
       "run_at": "document_idle"
     }
@@ -153,6 +158,16 @@
       "matches": [
         "*://*.weibo.com/*",
         "*://*.weibo.cn/*"
+      ]
+    },
+    {
+      "resources": [
+        "content/ig_inject.js",
+        "icons/*",
+        "lib/*"
+      ],
+      "matches": [
+        "*://*.instagram.com/*"
       ]
     }
   ],
