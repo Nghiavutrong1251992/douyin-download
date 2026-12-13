@@ -202,7 +202,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // ===== INITIAL LOAD =====
-  DouyinFiles.getDirectoryInfo().catch(() => {});
+  DouyinFiles.getDirectoryInfo().catch(() => { });
   await refreshPostsList();
 
   // Check URL param ?id=... and ?tab=...
@@ -234,7 +234,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           const detected = detectProvinceFromText(p.desc + ' ' + (p.englishCaption || ''));
           if (detected) {
             p.province = detected;
-            DouyinDB.updateProvince(p.id, detected).catch(() => {});
+            DouyinDB.updateProvince(p.id, detected).catch(() => { });
           }
         }
         hydratePostCache(p);
@@ -270,7 +270,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     card.dataset.postId = String(post.id);
 
     const thumbUrl = (post.images && post.images.length > 0 && (post.images[0].thumbnailDataUrl || post.images[0].dataUrl)) ||
-                     post.thumbUrl || post.avatar || '../icons/icon48.png';
+      post.thumbUrl || post.avatar || '../icons/icon48.png';
 
     const isPub = post.status === 'published';
     let selectedCountForPost = 0;
@@ -638,6 +638,39 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   // ===== RENDER CLEAN JPG IMAGES GRID =====
+  // Fast zero-decode JPEG dimension reader from base64 dataUrl (parses SOF0/SOF2 markers in <0.1ms)
+  function getJpegDimensionsFromDataUrl(dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/jpeg;base64,')) return null;
+    try {
+      const b64 = dataUrl.slice(23, 23 + 32768); // first ~24KB is plenty for JPEG headers
+      const padded = b64.slice(0, b64.length - (b64.length % 4));
+      const bin = atob(padded);
+      const len = bin.length;
+      if (len < 4 || bin.charCodeAt(0) !== 0xFF || bin.charCodeAt(1) !== 0xD8) return null;
+      let i = 2;
+      while (i + 9 < len) {
+        if (bin.charCodeAt(i) !== 0xFF) { i++; continue; }
+        while (i < len && bin.charCodeAt(i) === 0xFF) i++;
+        if (i >= len) break;
+        const marker = bin.charCodeAt(i++);
+        if (marker === 0xD9 || marker === 0xDA) break;
+        if (i + 2 > len) break;
+        const segLen = (bin.charCodeAt(i) << 8) | bin.charCodeAt(i + 1);
+        if ((marker >= 0xC0 && marker <= 0xC3) || (marker >= 0xC5 && marker <= 0xC7) || (marker >= 0xC9 && marker <= 0xCB) || (marker >= 0xCD && marker <= 0xCF)) {
+          if (i + 7 <= len) {
+            const h = (bin.charCodeAt(i + 3) << 8) | bin.charCodeAt(i + 4);
+            const w = (bin.charCodeAt(i + 5) << 8) | bin.charCodeAt(i + 6);
+            if (w > 0 && h > 0) return { width: w, height: h };
+          }
+          break;
+        }
+        if (segLen < 2) break;
+        i += segLen;
+      }
+    } catch (_) { }
+    return null;
+  }
+
   function renderImagesGrid(images) {
     const renderGeneration = ++galleryRenderGeneration;
     if (galleryImageObserver) galleryImageObserver.disconnect();
@@ -686,11 +719,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         card.className = `gallery-photo-card ${isSelected ? 'selected' : ''}`;
         card.dataset.imageIndex = String(idx);
 
+        const dims = getJpegDimensionsFromDataUrl(imgObj.dataUrl);
+        const isLowRes = dims && Math.max(dims.width, dims.height) < 800;
+        const resBadgeHtml = dims
+          ? `<span class="photo-res-tag ${isLowRes ? 'low-res' : ''}" title="${isLowRes ? 'Ảnh độ phân giải thấp' : 'Độ phân giải gốc'}">${isLowRes ? '⚠️ ' : ''}${dims.width}×${dims.height}</span>`
+          : '';
+
         card.innerHTML = `
           <div class="photo-wrapper">
             <img class="photo-img" alt="Ảnh ${idx + 1}" loading="lazy" decoding="async" />
             <input class="image-select-checkbox" type="checkbox" ${isSelected ? 'checked' : ''} aria-label="Chọn ảnh ${idx + 1}">
             <span class="photo-index-tag">#${idx + 1}</span>
+            ${resBadgeHtml}
             <div class="photo-actions-overlay">
               <button type="button" class="btn-photo-action view-img-btn" title="Xem ảnh lớn" aria-label="Xem ảnh lớn">👁 Xem</button>
               <button type="button" class="btn-photo-action copy-img-btn" title="Sao chép ảnh" aria-label="Sao chép ảnh">📋 Copy</button>
@@ -917,7 +957,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (chrome?.downloads?.onChanged) {
           try {
             chrome.downloads.onChanged.removeListener(onChanged);
-          } catch (_) {}
+          } catch (_) { }
         }
       };
 
@@ -1568,11 +1608,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  window.closeLightbox = function() {
+  window.closeLightbox = function () {
     lightbox.classList.remove('active');
   };
 
-  window.changeLightbox = function(dir) {
+  window.changeLightbox = function (dir) {
     const list = currentLightboxList || activePost?.images || [];
     if (!list.length) return;
     const total = list.length;
@@ -1580,7 +1620,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateLightboxContent();
   };
 
-  window.copyCurrentLightboxImage = async function() {
+  window.copyCurrentLightboxImage = async function () {
     const list = currentLightboxList || activePost?.images || [];
     if (!list.length) return;
     const current = list[activeLightboxIndex];
@@ -1786,16 +1826,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ===== DELETE POST =====
   btnDeletePost.addEventListener('click', async () => {
     if (!activePost) return;
-    if (confirm(`XÓA TOÀN BỘ BÀI VIẾT?\n\n"${activePost.desc || activePost.author}"\n\nẢnh, caption và tag trong Offline Studio sẽ bị xóa.`)) {
+    if (confirm(`XÓA BÀI VIẾT & THƯ MỤC TRÊN MÁY?\n\n"${activePost.desc || activePost.author}"\n\nToàn bộ ảnh và thư mục lưu bài này trên ổ đĩa sẽ bị xóa vĩnh viễn.`)) {
       const postToDelete = activePost;
-      await DouyinDB.deletePost(postToDelete.id);
       let folderDeleted = false;
       try {
-        folderDeleted = await DouyinFiles.deletePostFolder(postToDelete);
+        folderDeleted = await DouyinFiles.deletePostFolder(postToDelete, { requestPermission: true });
       } catch (error) {
         console.warn('Không thể xóa thư mục bài:', error);
       }
-      showToast(folderDeleted ? '🗑️ Đã xóa bài và thư mục lưu trên máy' : '🗑️ Đã xóa bài khỏi Offline Studio');
+      await DouyinDB.deletePost(postToDelete.id);
+      showToast(folderDeleted ? '🗑️ Đã xóa bài và xóa sạch folder trên ổ đĩa!' : '🗑️ Đã xóa bài khỏi Studio (không tìm thấy folder trên đĩa)');
       activePost = null;
       await refreshPostsList();
       if (allPosts.length > 0) {
@@ -1917,10 +1957,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   function escapeHtml(str) {
     if (!str) return '';
     return str.replace(/&/g, '&amp;')
-              .replace(/</g, '&lt;')
-              .replace(/>/g, '&gt;')
-              .replace(/"/g, '&quot;')
-              .replace(/'/g, '&#039;');
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
   }
 
   function formatPublishedDate(post) {

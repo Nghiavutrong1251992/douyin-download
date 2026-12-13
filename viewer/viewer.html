@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="vi">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,13 +9,16 @@
   <script src="../lib/db.js"></script>
   <script src="../lib/filesystem.js"></script>
 </head>
+
 <body>
   <div class="studio-app">
     <!-- Top Navigation Header -->
     <header class="studio-topbar">
       <div class="brand">
         <div class="logo-box">
-          <svg viewBox="0 0 24 24" class="logo-svg"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+          <svg viewBox="0 0 24 24" class="logo-svg">
+            <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+          </svg>
         </div>
         <div>
           <h1 class="brand-title">Media Studio</h1>
@@ -34,7 +38,8 @@
       </nav>
 
       <div class="topbar-right">
-        <button id="btn-viewer-scan-disk" class="btn-topbar-action" type="button" title="Quét thư mục máy tính và nạp lại bài viết vào Studio">
+        <button id="btn-viewer-scan-disk" class="btn-topbar-action" type="button"
+          title="Quét thư mục máy tính và nạp lại bài viết vào Studio">
           📁 Quét thư mục
         </button>
       </div>
@@ -106,13 +111,15 @@
                     <input type="checkbox" id="check-images-processed" class="toggle-checkbox" />
                     <span class="toggle-text">Đã xử lý</span>
                   </label>
-                  <button id="btn-delete-post" class="btn btn-danger-outline" title="Xóa toàn bộ bài viết này">
-                    🗑 Xóa bài
+                  <button id="btn-delete-post" class="btn btn-danger-outline"
+                    title="Xóa bài viết này khỏi Studio và xóa luôn thư mục trên máy tính">
+                    🗑 Xóa bài & folder
                   </button>
                 </div>
               </div>
 
-              <textarea id="view-zh-caption" class="compact-caption-editor" rows="2" placeholder="(Không có nội dung chữ)"></textarea>
+              <textarea id="view-zh-caption" class="compact-caption-editor" rows="2"
+                placeholder="(Không có nội dung chữ)"></textarea>
             </header>
 
             <!-- Photos Gallery (Front & Center) -->
@@ -124,10 +131,12 @@
                   <button id="btn-clear-image-selection" class="btn-compact">Bỏ chọn</button>
                 </div>
                 <div class="toolbar-right">
-                  <button id="btn-copy-selected-to-folder" class="btn-compact btn-compact-emerald" disabled title="Copy tất cả ảnh đã chọn ra folder ảnh tạm thời và mở Explorer">
+                  <button id="btn-copy-selected-to-folder" class="btn-compact btn-compact-emerald" disabled
+                    title="Copy tất cả ảnh đã chọn ra folder ảnh tạm thời và mở Explorer">
                     ⚡ Xuất ra folder tạm thời
                   </button>
-                  <button id="btn-crop-watermark-images" class="btn-compact" disabled title="Cắt viền mép dưới xóa logo/watermark">
+                  <button id="btn-crop-watermark-images" class="btn-compact" disabled
+                    title="Cắt viền mép dưới xóa logo/watermark">
                     ✂️ Cắt watermark
                   </button>
                   <button id="btn-rotate-left-images" class="btn-compact" disabled title="Xoay trái">↶</button>
@@ -151,8 +160,10 @@
             <div class="global-search-row">
               <div class="global-search-box">
                 <span class="search-icon">🔍</span>
-                <input type="text" id="global-search-input" class="global-search-input" placeholder="Tìm ảnh theo nội dung bài viết, tác giả..." />
-                <button id="btn-clear-global-search" class="btn-clear-search hidden" title="Xóa tìm kiếm">&times;</button>
+                <input type="text" id="global-search-input" class="global-search-input"
+                  placeholder="Tìm ảnh theo nội dung bài viết, tác giả..." />
+                <button id="btn-clear-global-search" class="btn-clear-search hidden"
+                  title="Xóa tìm kiếm">&times;</button>
               </div>
               <div class="global-select-group">
                 <select id="global-sort-select" class="global-select" title="Sắp xếp ảnh">
@@ -231,7 +242,9 @@
     <span id="global-count-fav">0</span>
     <span id="global-count-tagged">0</span>
     <span id="global-count-untagged">0</span>
-    <select id="global-post-filter"><option value="all">all</option></select>
+    <select id="global-post-filter">
+      <option value="all">all</option>
+    </select>
     <button id="btn-reset-province-filter"></button>
     <span id="active-province-name"></span>
     <span id="province-cloud-stats"></span>
@@ -327,4 +340,5 @@
 
   <script src="viewer.js"></script>
 </body>
+
 </html>

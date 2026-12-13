@@ -45,7 +45,7 @@
       <svg viewBox="0 0 24 24" style="width:18px;height:18px;fill:currentColor">
         <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
       </svg>
-      <span>Lấy bài VK sang FB</span>
+      <span>Lấy ảnh VK</span>
     `;
 
     btn.addEventListener('mouseenter', () => {
@@ -130,7 +130,7 @@
       const timer = setTimeout(() => {
         window.removeEventListener('message', handler);
         resolve(null);
-      }, 1000);
+      }, 3500);
 
       window.postMessage({ type: 'REQ_EXTRACT_VK', payload }, '*');
     });
@@ -397,17 +397,23 @@
         }
       }
 
-      // B. Check for target post element in DOM: #post74543688_55815 or .post[data-post-id]
-      const targetPostEl = document.getElementById(`post${targetWallRaw}`) ||
-                           document.getElementById(`post${wallMatch[1]}_${wallMatch[2]}`) ||
-                           document.querySelector(`[data-post-id="${targetWallRaw}"]`) ||
-                           document.querySelector(`div[id*="${targetPostIdOnly}"]`);
+      // B. Check for target post element in DOM: #post74543688_55815, [data-post-id], or link href="/wall..."
+      let targetPostEl = document.getElementById(`post${targetWallRaw}`) ||
+                         document.getElementById(`post${wallMatch[1]}_${wallMatch[2]}`) ||
+                         document.querySelector(`[data-post-id="${targetWallRaw}"]`);
+      if (!targetPostEl) {
+        const postLink = document.querySelector(`a[href*="wall${targetWallRaw}"]`);
+        if (postLink) {
+          targetPostEl = postLink.closest('[data-testid="post"], .post, .wall_item, article, [class*="Post__"]');
+        }
+      }
       if (targetPostEl) {
         const thumbs = targetPostEl.querySelectorAll(
-          '.page_post_sized_thumbs a, a.page_post_thumb_wrap, div.image_cover, [data-photo-id], .page_post_sized_thumbs img'
+          '.page_post_sized_thumbs a, a.page_post_thumb_wrap, div.image_cover, [data-photo-id], .page_post_sized_thumbs img, [data-testid*="photo"] img, img[src*="userapi.com"], img[src*="vkuserphoto.ru"]'
         );
         const postPhotos = [];
         for (const thumb of thumbs) {
+          if (thumb.closest('.post_image, .PostHeaderTitle__avatar, .post_author, [class*="Avatar"], .Avatar')) continue;
           const urls = extractUrlsFromVkElement(thumb);
           for (const u of urls) {
             const clean = cleanVkImageUrl(u);
@@ -415,10 +421,10 @@
           }
         }
         if (postPhotos.length > 0) {
-          const textEl = targetPostEl.querySelector('.wall_post_text, .wall_text, .PostText');
-          const authEl = targetPostEl.querySelector('.post_author .author, .PostHeaderTitle, .author');
-          const avEl = targetPostEl.querySelector('.post_image img, .PostHeaderTitle__avatar img, .post_author img');
-          const timeEl = targetPostEl.querySelector('.post_date, .PostHeaderSubtitle, .rel_date');
+          const textEl = targetPostEl.querySelector('.wall_post_text, .wall_text, .PostText, [data-testid="post_text"]');
+          const authEl = targetPostEl.querySelector('.post_author .author, .PostHeaderTitle, .author, [data-testid="post_author"]');
+          const avEl = targetPostEl.querySelector('.post_image img, .PostHeaderTitle__avatar img, .post_author img, [class*="Avatar"] img');
+          const timeEl = targetPostEl.querySelector('.post_date, .PostHeaderSubtitle, .rel_date, time');
 
           return buildResult({
             itemId: `wall${targetWallRaw}`,
@@ -433,53 +439,77 @@
     }
 
     // ========================================================
-    // PRIORITY 3: PHOTO VIEWER MODAL IN DOM (FALLBACK)
+    // PRIORITY 3: VISIBLE FOREGROUND PHOTO MODAL IN DOM (Legacy & Modern VK)
     // ========================================================
-    const pvBox = document.getElementById('pv_box') || document.querySelector('.pv_cur_photo, #layer, #pv_photo');
-    if (pvBox && (pvBox.offsetWidth > 0 || pvBox.offsetHeight > 0 || document.getElementById('pv_photo'))) {
-      const modalPhotos = [];
+    // Only inspect actually VISIBLE modal containers (never hidden/background ones!)
+    const modalCandidates = Array.from(document.querySelectorAll('#pv_box, #pv_photo, [class*="PhotoViewer"], [role="dialog"], #layer'));
+    const visibleModals = modalCandidates.filter(el => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 250 || r.height < 250) return false;
+      const st = window.getComputedStyle(el);
+      return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) > 0;
+    });
 
-      // Check original link in modal
-      const originalLink = document.querySelector(
-        'a.pv_actions_more_href[href*="userapi.com"], a.pv_actions_more_href[href*="vkuserphoto.ru"], #pv_more_acts a[href*="userapi.com"], #pv_more_acts a[href*="vkuserphoto.ru"], a[href*="as=1"], a[href*="open=1"], #pv_open_original'
-      );
-      if (originalLink && originalLink.href) {
-        modalPhotos.push(cleanVkImageUrl(originalLink.href));
-      }
+    // Also check the element literally rendered in front of the user at center-left of viewport
+    const hitEls = [
+      ...document.elementsFromPoint(window.innerWidth * 0.35, window.innerHeight * 0.5),
+      ...document.elementsFromPoint(window.innerWidth * 0.5, window.innerHeight * 0.5)
+    ];
 
-      // Check current photo in viewer
-      const pvImg = document.querySelector('#pv_photo img, .pv_cur_img, .pv_photo_wrap img, #pv_box img');
-      if (pvImg) {
-        const src = pvImg.currentSrc || pvImg.src || pvImg.getAttribute('data-src');
-        if (src) modalPhotos.push(cleanVkImageUrl(src));
-      }
+    const modalPhotos = [];
+    let activeModalRoot = visibleModals[visibleModals.length - 1] || null;
 
-      // Check thumbnail strip in modal
-      const pvThumbs = pvBox.querySelectorAll('.pv_thumb, .pv_bottom_info img, a.pv_thumb_item');
-      for (const pt of pvThumbs) {
-        const urls = extractUrlsFromVkElement(pt);
-        for (const u of urls) {
-          const clean = cleanVkImageUrl(u);
-          if (clean && !modalPhotos.includes(clean)) modalPhotos.push(clean);
+    // 1. Direct hit-test for the foreground <img> currently displayed in the modal
+    for (const el of hitEls) {
+      if (el.tagName === 'IMG') {
+        const r = el.getBoundingClientRect();
+        if (r.width >= 180 && r.height >= 180 && !el.closest('.pv_author_thumb, #pv_author_thumb, .Avatar, [class*="Avatar"]')) {
+          const src = cleanVkImageUrl(el.currentSrc || el.src || el.getAttribute('data-src') || '');
+          if (src && (src.includes('userapi.com') || src.includes('vkuserphoto.ru'))) {
+            if (!modalPhotos.includes(src)) modalPhotos.push(src);
+            if (!activeModalRoot) activeModalRoot = el.closest('#pv_box, [role="dialog"], [class*="PhotoViewer"], #layer') || el.parentElement;
+            break;
+          }
         }
       }
+    }
 
-      const descEl = document.querySelector('.pv_desc, #pv_desc, .pv_post_text, #pv_post_text');
-      const authorEl = document.querySelector('.pv_author_name, #pv_author_name, .pv_owner, #pv_owner a');
-      const avatarEl = document.querySelector('.pv_author_thumb img, #pv_author_thumb img');
-      const dateEl = document.querySelector('.pv_date, #pv_date');
-
-      const validModalPhotos = modalPhotos.filter(Boolean);
-      if (validModalPhotos.length > 0) {
-        return buildResult({
-          itemId: activePostId || ('vk_' + Date.now()),
-          images: validModalPhotos,
-          caption: descEl ? descEl.innerText.trim() : (mainData?.desc || ''),
-          author: authorEl ? authorEl.innerText.trim() : '',
-          avatar: avatarEl ? avatarEl.src : '',
-          createTime: dateEl ? dateEl.innerText.trim() : ''
-        });
+    // 2. Fallback: largest visible photo inside visible modal containers
+    if (modalPhotos.length === 0 && activeModalRoot) {
+      const modalImgs = Array.from(activeModalRoot.querySelectorAll('#pv_photo img, .pv_cur_img, .pv_photo_wrap img, img'));
+      let bestModalImgSrc = '';
+      let bestModalArea = 0;
+      for (const img of modalImgs) {
+        if (img.closest('.pv_author_thumb, #pv_author_thumb, .Avatar, [class*="Avatar"]')) continue;
+        const r = img.getBoundingClientRect();
+        if (r.width < 180 || r.height < 180) continue;
+        const src = cleanVkImageUrl(img.currentSrc || img.src || img.getAttribute('data-src') || '');
+        if (src && (src.includes('userapi.com') || src.includes('vkuserphoto.ru')) && r.width * r.height > bestModalArea) {
+          bestModalArea = r.width * r.height;
+          bestModalImgSrc = src;
+        }
       }
+      if (bestModalImgSrc) modalPhotos.push(bestModalImgSrc);
+    }
+
+    if (modalPhotos.length > 0) {
+      const scope = activeModalRoot || document;
+      const descEl = scope.querySelector('.pv_desc, #pv_desc, .pv_post_text, #pv_post_text') ||
+                     document.querySelector('.pv_desc, #pv_desc, .pv_post_text, #pv_post_text');
+      const authorEl = scope.querySelector('.pv_author_name, #pv_author_name, .pv_owner, #pv_owner a, a[href^="/"]') ||
+                       document.querySelector('.pv_author_name, #pv_author_name, .pv_owner, #pv_owner a');
+      const avatarEl = scope.querySelector('.pv_author_thumb img, #pv_author_thumb img, [class*="Avatar"] img') ||
+                       document.querySelector('.pv_author_thumb img, #pv_author_thumb img');
+      const dateEl = scope.querySelector('.pv_date, #pv_date') || document.querySelector('.pv_date, #pv_date');
+
+      return buildResult({
+        itemId: activePostId || ('vk_' + Date.now()),
+        images: modalPhotos,
+        caption: descEl ? descEl.innerText.trim() : (mainData?.desc || ''),
+        author: authorEl ? authorEl.innerText.trim() : '',
+        avatar: avatarEl ? avatarEl.src : '',
+        createTime: dateEl ? dateEl.innerText.trim() : ''
+      });
     }
 
     // ========================================================
