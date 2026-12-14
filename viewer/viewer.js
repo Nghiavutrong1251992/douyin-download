@@ -450,6 +450,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         viewOriginLink.innerText = '🔗 Xem link Weibo gốc';
       } else if (srcUrl.includes('instagram.com')) {
         viewOriginLink.innerText = '🔗 Xem link Instagram gốc';
+      } else if (srcUrl.includes('meta.ai')) {
+        viewOriginLink.innerText = '🔗 Xem link Meta AI gốc';
       } else {
         viewOriginLink.innerText = '🔗 Xem link Douyin gốc';
       }

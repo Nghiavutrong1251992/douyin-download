@@ -62,11 +62,14 @@ async function fetchImageAsBlob(imageUrl) {
                   url.includes('weibo.com') ||
                   url.includes('weibo.cn');
 
-  const isInstagram = url.includes('cdninstagram.com') ||
-                      url.includes('fbcdn.net') ||
-                      url.includes('instagram.com');
+  const isMetaAi = url.includes('meta.ai');
 
-  const platformName = isXhs ? 'RedNote' : isVk ? 'VK' : isWeibo ? 'Weibo' : isInstagram ? 'Instagram' : 'Douyin';
+  const isInstagram = !isMetaAi && (
+                      url.includes('cdninstagram.com') ||
+                      url.includes('fbcdn.net') ||
+                      url.includes('instagram.com'));
+
+  const platformName = isXhs ? 'RedNote' : isVk ? 'VK' : isWeibo ? 'Weibo' : isMetaAi ? 'Meta AI' : isInstagram ? 'Instagram' : 'Douyin';
   addDiagLog('Fetch', `Bắt đầu nạp ảnh: ${url.substring(0, 75)} (Platform: ${platformName})`);
 
   // Build list of candidate URLs
@@ -184,20 +187,22 @@ async function blobToDataUrlWorker(blob) {
 }
 
 // Convert image blob to clean, metadata-stripped JPG using OffscreenCanvas (Manifest V3 native)
-async function convertBlobToCleanJpgWorker(blob, quality = 0.92, maxDimension = null) {
+async function convertBlobToCleanJpgWorker(blob, quality = 0.92, maxDimension = null, cropBottomPercent = 0) {
   try {
     const imageBitmap = await createImageBitmap(blob);
     const sourceWidth = imageBitmap.width;
     const sourceHeight = imageBitmap.height;
-    const scale = maxDimension ? Math.min(1, maxDimension / Math.max(sourceWidth, sourceHeight)) : 1;
+    const safeCrop = Math.max(0, Math.min(25, Number(cropBottomPercent) || 0));
+    const croppedSourceHeight = Math.max(1, Math.round(sourceHeight * (1 - safeCrop / 100)));
+    const scale = maxDimension ? Math.min(1, maxDimension / Math.max(sourceWidth, croppedSourceHeight)) : 1;
     const targetWidth = Math.max(1, Math.round(sourceWidth * scale));
-    const targetHeight = Math.max(1, Math.round(sourceHeight * scale));
+    const targetHeight = Math.max(1, Math.round(croppedSourceHeight * scale));
 
     const canvas = new OffscreenCanvas(targetWidth, targetHeight);
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, targetWidth, targetHeight);
-    ctx.drawImage(imageBitmap, 0, 0, targetWidth, targetHeight);
+    ctx.drawImage(imageBitmap, 0, 0, sourceWidth, croppedSourceHeight, 0, 0, targetWidth, targetHeight);
     imageBitmap.close();
 
     const cleanBlob = await canvas.convertToBlob({ type: 'image/jpeg', quality });
@@ -220,8 +225,12 @@ async function fetchImageAsBase64(imageUrl) {
 }
 
 // ============ DOWNLOAD SINGLE IMAGE VIA chrome.downloads ============
-async function downloadImageFile(imageUrl, filename) {
-  const blob = await fetchImageAsBlob(imageUrl);
+async function downloadImageFile(imageUrl, filename, options = {}) {
+  let blob = await fetchImageAsBlob(imageUrl);
+  const cropPct = Number(options.cropBottomPercent) || 0;
+  if (options.cleanJpg || cropPct > 0) {
+    blob = await convertBlobToCleanJpgWorker(blob, 0.94, null, cropPct);
+  }
   const dataUrl = await blobToDataUrlWorker(blob);
 
   return new Promise((resolve, reject) => {
@@ -249,7 +258,8 @@ async function backgroundProcessAndSavePost(payload) {
   }
 
   const postId = payload.postId || mediaData.itemId || String(Date.now());
-  const authorName = mediaData.author || (mediaData.platform === 'vk' ? 'Tác giả VK' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'Tác giả RedNote' : (mediaData.platform === 'weibo' ? 'Tác giả Weibo' : (mediaData.platform === 'instagram' ? 'Tác giả Instagram' : 'Tác giả Douyin'))));
+  const cropBottomPercent = Number(payload.cropBottomPercent) || 0;
+  const authorName = mediaData.author || (mediaData.platform === 'vk' ? 'Tác giả VK' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'Tác giả RedNote' : (mediaData.platform === 'weibo' ? 'Tác giả Weibo' : (mediaData.platform === 'meta_ai' ? 'Meta AI' : (mediaData.platform === 'instagram' ? 'Tác giả Instagram' : 'Tác giả Douyin')))));
   const total = selectedUrls.length;
 
   let backgroundState = {
@@ -287,7 +297,7 @@ async function backgroundProcessAndSavePost(payload) {
 
     try {
       const rawBlob = await fetchImageAsBlob(url);
-      const cleanJpgBlob = await convertBlobToCleanJpgWorker(rawBlob, 0.92);
+      const cleanJpgBlob = await convertBlobToCleanJpgWorker(rawBlob, 0.92, null, cropBottomPercent);
       const cleanDataUrl = await blobToDataUrlWorker(cleanJpgBlob);
       const thumbnailBlob = await convertBlobToCleanJpgWorker(cleanJpgBlob, 0.68, 480);
       const thumbnailDataUrl = await blobToDataUrlWorker(thumbnailBlob);
@@ -364,7 +374,7 @@ async function backgroundProcessAndSavePost(payload) {
   }).catch(() => {});
 
   if (chrome.notifications?.create) {
-    const platformLabel = mediaData.platform === 'weibo' ? 'Weibo' : (mediaData.platform === 'instagram' ? 'Instagram' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'RedNote' : (mediaData.platform === 'vk' ? 'VK' : 'Douyin')));
+    const platformLabel = mediaData.platform === 'weibo' ? 'Weibo' : (mediaData.platform === 'meta_ai' ? 'Meta AI' : (mediaData.platform === 'instagram' ? 'Instagram' : (mediaData.platform === 'rednote' || mediaData.platform === 'xhs' ? 'RedNote' : (mediaData.platform === 'vk' ? 'VK' : 'Douyin'))));
     chrome.notifications.create({
       type: 'basic',
       iconUrl: 'icons/icon128.png',
@@ -440,7 +450,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     const isWeibo = request.url && (request.url.includes('sinaimg.cn') || request.url.includes('weibo.com') || request.url.includes('weibo.cn') || request.url.includes('weibocdn.com'));
     const isInstagram = request.url && (request.url.includes('cdninstagram.com') || request.url.includes('fbcdn.net') || request.url.includes('instagram.com'));
     const defaultFilename = isVk ? 'vk_photo.jpg' : (isXhs ? 'rednote_photo.jpg' : (isWeibo ? 'weibo_photo.jpg' : (isInstagram ? 'instagram_photo.jpg' : 'douyin_photo.jpg')));
-    downloadImageFile(request.url, request.filename || defaultFilename)
+    downloadImageFile(request.url, request.filename || defaultFilename, {
+      cleanJpg: Boolean(request.cleanJpg),
+      cropBottomPercent: Number(request.cropBottomPercent) || 0
+    })
       .then(id => sendResponse({ success: true, downloadId: id }))
       .catch(err => sendResponse({ success: false, error: err.message }));
     return true;

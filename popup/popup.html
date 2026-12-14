@@ -34,7 +34,7 @@
     <main id="tab-extract" class="tab-content active">
       <!-- Input Card -->
       <section class="card input-card">
-        <label for="douyin-input" class="card-label">Dán link hoặc văn bản chia sẻ từ Douyin / VK / RedNote / Weibo / Instagram:</label>
+        <label for="douyin-input" class="card-label">Dán link từ Douyin / VK / RedNote / Weibo / Instagram / Meta AI:</label>
         <div class="input-wrapper">
           <textarea id="douyin-input" placeholder="Ví dụ: Douyin https://v.douyin.com/..., VK https://vk.com/..., RedNote https://xhslink.com/..., Weibo https://weibo.com/..., hoặc Instagram https://www.instagram.com/p/..."></textarea>
         </div>
@@ -108,6 +108,16 @@
 
         <!-- Export & Offline Actions -->
         <div class="card export-card">
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-secondary);background:rgba(255,255,255,0.05);padding:7px 10px;border-radius:8px;margin-bottom:10px;cursor:pointer;width:100%;">
+            <span style="display:flex;align-items:center;gap:6px;">
+              <input type="checkbox" id="chk-auto-crop-watermark" />
+              <span>✂️ Cắt mép dưới xóa logo (nếu ảnh gốc có chữ)</span>
+            </span>
+            <span style="display:flex;align-items:center;gap:3px;flex-shrink:0;">
+              <input type="number" id="input-crop-percent" value="6" min="1" max="20" step="0.5" style="width:46px;padding:2px 4px;border-radius:5px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;text-align:center;" />
+              <span>%</span>
+            </span>
+          </label>
           <div class="export-actions">
             <!-- PRIMARY ACTION: Save & Open Offline Tab -->
             <button id="btn-save-and-view" class="btn btn-emerald" title="Tự động convert ảnh sang JPG sạch, lưu vào trình duyệt và mở ngay một Tab xem offline cực đẹp!">

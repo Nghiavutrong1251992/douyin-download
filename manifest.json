@@ -42,7 +42,9 @@
     "*://t.cn/*",
     "*://*.instagram.com/*",
     "*://*.cdninstagram.com/*",
-    "*://*.fbcdn.net/*"
+    "*://*.fbcdn.net/*",
+    "*://*.meta.ai/*",
+    "*://meta.ai/*"
   ],
   "background": {
     "service_worker": "background/background.js"
@@ -107,6 +109,14 @@
       "js": ["content/ig_content.js"],
       "css": ["content/content.css"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.meta.ai/*",
+        "*://meta.ai/*"
+      ],
+      "js": ["content/meta_ai_content.js"],
+      "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
@@ -168,6 +178,17 @@
       ],
       "matches": [
         "*://*.instagram.com/*"
+      ]
+    },
+    {
+      "resources": [
+        "content/meta_ai_inject.js",
+        "icons/*",
+        "lib/*"
+      ],
+      "matches": [
+        "*://*.meta.ai/*",
+        "*://meta.ai/*"
       ]
     }
   ],

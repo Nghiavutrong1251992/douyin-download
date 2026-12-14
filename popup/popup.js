@@ -56,6 +56,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const btnSaveAndView = document.getElementById('btn-save-and-view');
   const btnOpenStudio = document.getElementById('btn-open-studio');
+  const chkAutoCropWatermark = document.getElementById('chk-auto-crop-watermark');
+  const inputCropPercent = document.getElementById('input-crop-percent');
 
   const offlineFolderStatus = document.getElementById('offline-folder-status');
   const btnChooseOfflineFolder = document.getElementById('btn-choose-offline-folder');
@@ -230,10 +232,11 @@ document.addEventListener('DOMContentLoaded', () => {
         activeTab.url.includes('weibo.cn')
       );
       const isInstagram = activeTab && activeTab.url && activeTab.url.includes('instagram.com');
+      const isMetaAi = activeTab && activeTab.url && activeTab.url.includes('meta.ai');
 
-      if (!activeTab || (!isDouyin && !isVk && !isXhs && !isWeibo && !isInstagram)) {
+      if (!activeTab || (!isDouyin && !isVk && !isXhs && !isWeibo && !isInstagram && !isMetaAi)) {
         hideStatus();
-        alert('Tab hiện tại không phải trang douyin.com, vk.com, xiaohongshu.com / rednote.com, weibo.com hoặc instagram.com.\nHãy mở bài viết trên Douyin, VK, RedNote, Weibo hoặc Instagram trước!');
+        alert('Tab hiện tại không phải trang douyin.com, vk.com, xiaohongshu.com / rednote.com, weibo.com, instagram.com hoặc meta.ai.\nHãy mở bài viết hoặc ảnh trên một trong các trang đó trước!');
         return;
       }
 
@@ -316,8 +319,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const isXhs = data.platform === 'rednote' || data.platform === 'xhs';
     const isWeibo = data.platform === 'weibo';
     const isInstagram = data.platform === 'instagram';
-    const authorPrefix = isVk ? 'Tác giả VK: ' : (isXhs ? 'Tác giả RedNote: ' : (isWeibo ? 'Tác giả Weibo: ' : (isInstagram ? 'Tác giả IG: ' : 'Kênh: ')));
-    const defaultAuthor = isVk ? 'Tác giả VK' : (isXhs ? 'Tác giả RedNote' : (isWeibo ? 'Tác giả Weibo' : (isInstagram ? 'Tác giả Instagram' : 'Tác giả Douyin')));
+    const isMetaAi = data.platform === 'meta_ai';
+    if (chkAutoCropWatermark) {
+      chkAutoCropWatermark.checked = false;
+    }
+    const authorPrefix = isVk ? 'Tác giả VK: ' : (isXhs ? 'Tác giả RedNote: ' : (isWeibo ? 'Tác giả Weibo: ' : (isMetaAi ? 'Nguồn: ' : (isInstagram ? 'Tác giả IG: ' : 'Kênh: '))));
+    const defaultAuthor = isVk ? 'Tác giả VK' : (isXhs ? 'Tác giả RedNote' : (isWeibo ? 'Tác giả Weibo' : (isMetaAi ? 'Meta AI' : (isInstagram ? 'Tác giả Instagram' : 'Tác giả Douyin'))));
     metaAuthorName.innerText = authorPrefix + (data.author || defaultAuthor);
     metaPostTime.innerText = '🕒 Đăng lúc: ' + (data.createTime || 'Hôm nay');
     metaBadgeType.innerText = isVk
@@ -326,6 +333,8 @@ document.addEventListener('DOMContentLoaded', () => {
       ? (data.type === 'video' ? 'RedNote Video' : 'RedNote Ảnh / Note')
       : isWeibo
       ? (data.type === 'video' ? 'Weibo Video' : 'Weibo Ảnh / Post')
+      : isMetaAi
+      ? 'Meta AI (Không logo)'
       : isInstagram
       ? (data.type === 'video' ? 'IG Video' : 'IG Ảnh / Post')
       : (data.type === 'note' ? '图集 / Note' : 'Video');
@@ -565,7 +574,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ===== HELPER: CONVERT BLOB TO CLEAN JPG VIA CANVAS =====
   // Strips all EXIF, tracking headers & Douyin watermark metadata
-  function convertBlobToCleanJpg(blob, quality = 0.92, maxDimension = null) {
+  function getActiveCropPercent() {
+    if (!chkAutoCropWatermark || !chkAutoCropWatermark.checked) return 0;
+    const val = parseFloat(inputCropPercent?.value || '6');
+    return Number.isFinite(val) ? Math.max(0, Math.min(25, val)) : 6;
+  }
+
+  function convertBlobToCleanJpg(blob, quality = 0.92, maxDimension = null, cropBottomPercent = 0) {
     return new Promise((resolve, reject) => {
       const img = new Image();
       const url = URL.createObjectURL(blob);
@@ -575,13 +590,15 @@ document.addEventListener('DOMContentLoaded', () => {
           const canvas = document.createElement('canvas');
           const sourceWidth = img.naturalWidth || img.width;
           const sourceHeight = img.naturalHeight || img.height;
-          const scale = maxDimension ? Math.min(1, maxDimension / Math.max(sourceWidth, sourceHeight)) : 1;
+          const safeCrop = Math.max(0, Math.min(25, Number(cropBottomPercent) || 0));
+          const croppedHeight = Math.max(1, Math.round(sourceHeight * (1 - safeCrop / 100)));
+          const scale = maxDimension ? Math.min(1, maxDimension / Math.max(sourceWidth, croppedHeight)) : 1;
           canvas.width = Math.max(1, Math.round(sourceWidth * scale));
-          canvas.height = Math.max(1, Math.round(sourceHeight * scale));
+          canvas.height = Math.max(1, Math.round(croppedHeight * scale));
           const ctx = canvas.getContext('2d', { alpha: false });
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, sourceWidth, croppedHeight, 0, 0, canvas.width, canvas.height);
           canvas.toBlob((jpgBlob) => {
             canvas.width = 0;
             canvas.height = 0;
@@ -650,7 +667,7 @@ document.addEventListener('DOMContentLoaded', () => {
       let rawBlob = base64ToBlob(res.base64, res.type);
       res.base64 = null; // free IPC string memory immediately
 
-      const cleanJpgBlob = await convertBlobToCleanJpg(rawBlob, 0.92);
+      const cleanJpgBlob = await convertBlobToCleanJpg(rawBlob, 0.92, null, getActiveCropPercent());
       rawBlob = null; // free rawBlob memory
 
       const cleanDataUrl = await blobToDataUrl(cleanJpgBlob);
@@ -744,6 +761,7 @@ document.addEventListener('DOMContentLoaded', () => {
         selectedUrls: selectedImageUrls,
         desc: originalCaptionEl.value || currentMediaData.desc || '',
         englishCaption: currentMediaData.englishCaption || '',
+        cropBottomPercent: getActiveCropPercent(),
         openViewer: true
       }
     }, (res) => {
