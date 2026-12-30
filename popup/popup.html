@@ -89,7 +89,11 @@
             <!-- Dynamically injected images -->
           </div>
           <div id="video-preview-wrapper" class="video-preview-wrapper hidden">
-            <video id="video-preview" controls></video>
+            <video id="video-preview" controls playsinline style="width:100%;max-height:360px;border-radius:8px;background:#000;"></video>
+            <button id="btn-download-video-hd" class="btn btn-emerald" style="width:100%;margin-top:8px;">
+              <svg viewBox="0 0 24 24" class="btn-icon"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+              <span>⬇ Tải Video HD (.mp4)</span>
+            </button>
           </div>
         </div>
 

@@ -31,6 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const imageGrid = document.getElementById('image-grid');
   const videoPreviewWrapper = document.getElementById('video-preview-wrapper');
   const videoPreview = document.getElementById('video-preview');
+  const btnDownloadVideoHd = document.getElementById('btn-download-video-hd');
   const btnSelectAll = document.getElementById('btn-select-all');
   const btnDeselectAll = document.getElementById('btn-deselect-all');
   const btnViewLogs = document.getElementById('btn-view-logs');
@@ -367,11 +368,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
     logPopup(`Hiển thị bài viết (${data.platform || 'douyin'}), số ảnh: ${data.images?.length || 0}`);
 
-    if (data.images && data.images.length > 0) {
+    if (data.type === 'video' && data.videoUrl) {
+      const resInfo = (data.videoWidth && data.videoHeight) ? ` (${data.videoWidth}×${data.videoHeight})` : '';
+      mediaCountLabel.innerText = `Video HD${resInfo}`;
+      imageGrid.classList.add('hidden');
+      videoPreviewWrapper.classList.remove('hidden');
+      videoPreview.src = data.videoUrl;
+      if (data.images && data.images[0]) {
+        videoPreview.poster = data.images[0];
+      }
+      if (btnDownloadVideoHd) {
+        btnDownloadVideoHd.querySelector('span').innerText = `⬇ Tải Video HD${resInfo} (.mp4)`;
+      }
+    } else if (data.images && data.images.length > 0) {
       const liveCount = (data.livePhotos || []).length;
-      const liveSuffix = liveCount > 0 ? ` (gồm ${liveCount} ảnh Live 🎬)` : '';
+      const liveSuffix = liveCount > 0 ? ` (gồm ${liveCount} video/Live 🎬)` : '';
       mediaCountLabel.innerText = `Danh sách ảnh HD (${data.images.length} ảnh${liveSuffix})`;
       videoPreviewWrapper.classList.add('hidden');
+      videoPreview.src = '';
+      imageGrid.classList.remove('hidden');
       imageGrid.parentElement.classList.remove('hidden');
 
       selectedImageUrls = [...data.images];
@@ -447,26 +462,28 @@ document.addEventListener('DOMContentLoaded', () => {
         item.appendChild(chk);
         item.appendChild(badge);
 
-        // Check if this image is a Live Photo with motion video clip
+        // Check if this slide has an HD video (Instagram carousel video or RedNote Live Photo)
         const liveInfo = (data.livePhotos || []).find(lp => lp.imageUrl === imgUrl || lp.index === idx);
         if (liveInfo && liveInfo.videoUrl) {
+          const isIgVid = data.platform === 'instagram';
           const liveBadge = document.createElement('span');
           liveBadge.className = 'live-photo-badge';
-          liveBadge.innerHTML = '🎬 LIVE';
-          liveBadge.title = 'Ảnh Live Photo. Bấm để tải video chuyển động (.mp4)';
+          liveBadge.innerHTML = isIgVid ? '🎬 Tải MP4' : '🎬 LIVE';
+          liveBadge.title = isIgVid ? 'Slide video Instagram HD. Bấm để tải (.mp4)' : 'Ảnh Live Photo. Bấm để tải video chuyển động (.mp4)';
           liveBadge.addEventListener('click', (e) => {
             e.stopPropagation();
             liveBadge.innerText = '⏳ Tải...';
+            const prefix = isIgVid ? `ig_${(data.author || 'video').replace(/[^a-zA-Z0-9_-]/g, '_')}` : 'rednote_live';
             chrome.runtime.sendMessage({
-              type: 'DOWNLOAD_IMAGE',
+              type: isIgVid ? 'DOWNLOAD_VIDEO' : 'DOWNLOAD_IMAGE',
               url: liveInfo.videoUrl,
-              filename: `rednote_live_${idx + 1}.mp4`
+              filename: `${prefix}_${idx + 1}.mp4`
             }, (res) => {
-              liveBadge.innerHTML = '🎬 LIVE';
+              liveBadge.innerHTML = isIgVid ? '🎬 Tải MP4' : '🎬 LIVE';
               if (res && res.success) {
-                showStatus(`🎉 Đang tải video Live Photo #${idx + 1} (.mp4) về máy!`);
+                showStatus(`🎉 Đang tải video HD #${idx + 1} (.mp4) về máy!`);
               } else {
-                alert('Không thể tải video Live Photo: ' + (res?.error || 'Lỗi kết nối'));
+                alert('Không thể tải video: ' + (res?.error || 'Lỗi kết nối'));
               }
             });
           });
@@ -477,10 +494,42 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     } else if (data.videoUrl) {
       mediaCountLabel.innerText = 'Video không watermark';
-      imageGrid.parentElement.classList.add('hidden');
+      imageGrid.classList.add('hidden');
       videoPreviewWrapper.classList.remove('hidden');
       videoPreview.src = data.videoUrl;
     }
+  }
+
+  // ===== DOWNLOAD HD VIDEO (.MP4) =====
+  if (btnDownloadVideoHd) {
+    btnDownloadVideoHd.addEventListener('click', () => {
+      if (!currentMediaData || !currentMediaData.videoUrl) {
+        alert('Không có đường dẫn video để tải.');
+        return;
+      }
+      const authorSafe = (currentMediaData.author || currentMediaData.platform || 'video')
+        .replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
+      const idSafe = (currentMediaData.shortcode || currentMediaData.itemId || Date.now())
+        .toString().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
+      const filename = `${currentMediaData.platform || 'ig'}_${authorSafe}_${idSafe}.mp4`;
+
+      btnDownloadVideoHd.disabled = true;
+      showStatus('⏳ Đang gửi tải Video HD (.mp4) về máy...');
+      chrome.runtime.sendMessage({
+        type: 'DOWNLOAD_VIDEO',
+        url: currentMediaData.videoUrl,
+        filename
+      }, (res) => {
+        btnDownloadVideoHd.disabled = false;
+        hideStatus();
+        if (chrome.runtime.lastError || !res?.success) {
+          alert('❌ Không tải được video: ' + (res?.error || chrome.runtime.lastError?.message || 'Lỗi mạng'));
+        } else {
+          showStatus(`✅ Đang tải ${filename} về thư mục Downloads!`);
+          setTimeout(hideStatus, 3500);
+        }
+      });
+    });
   }
 
   // ===== SELECT / DESELECT ALL =====

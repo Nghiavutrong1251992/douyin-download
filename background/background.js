@@ -248,6 +248,31 @@ async function downloadImageFile(imageUrl, filename, options = {}) {
   });
 }
 
+// ============ DOWNLOAD SINGLE VIDEO VIA chrome.downloads (STREAMING HD MP4) ============
+async function downloadVideoFile(videoUrl, filename) {
+  let url = (videoUrl || '').trim();
+  if (url.startsWith('//')) url = 'https:' + url;
+  if (!url.startsWith('http')) url = 'https:' + url;
+  url = url.replace(/^http:/, 'https:');
+
+  const safeFilename = (filename || `instagram_video_${Date.now()}.mp4`)
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_');
+
+  return new Promise((resolve, reject) => {
+    chrome.downloads.download({
+      url: url,
+      filename: safeFilename,
+      saveAs: false
+    }, (downloadId) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message));
+      } else {
+        resolve(downloadId);
+      }
+    });
+  });
+}
+
 // ============ PERSISTENT BACKGROUND POST DOWNLOAD & SAVE ENGINE ============
 // Runs in Background Service Worker: Switching tabs will NEVER stop or interrupt download!
 async function backgroundProcessAndSavePost(payload) {
@@ -454,6 +479,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       cleanJpg: Boolean(request.cleanJpg),
       cropBottomPercent: Number(request.cropBottomPercent) || 0
     })
+      .then(id => sendResponse({ success: true, downloadId: id }))
+      .catch(err => sendResponse({ success: false, error: err.message }));
+    return true;
+  }
+
+  // Download HD video directly (streaming MP4 via chrome.downloads, no base64 RAM bloat)
+  if (request.type === 'DOWNLOAD_VIDEO') {
+    downloadVideoFile(request.url, request.filename)
       .then(id => sendResponse({ success: true, downloadId: id }))
       .catch(err => sendResponse({ success: false, error: err.message }));
     return true;

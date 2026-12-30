@@ -72,6 +72,41 @@
     return { clean: cleaned, hashtags };
   }
 
+  function pickBestVideoFromVersions(versions) {
+    if (!Array.isArray(versions) || versions.length === 0) return { url: '', width: 0, height: 0 };
+    let best = { url: '', width: 0, height: 0, score: -1 };
+    for (const v of versions) {
+      if (!v || !v.url) continue;
+      const url = normalizeIgUrl(v.url);
+      if (!url) continue;
+      const w = Number(v.width || 0);
+      const h = Number(v.height || 0);
+      // Prefer highest resolution (width * height), and prefer type 101 (HD original) on tie
+      const typeBonus = (v.type === 101 || v.type === 102) ? 10 : 0;
+      const score = (w * h) + typeBonus;
+      if (score > best.score) {
+        best = { url, width: w, height: h, score };
+      }
+    }
+    return { url: best.url, width: best.width, height: best.height };
+  }
+
+  function extractVideoFromNode(node) {
+    if (!node || typeof node !== 'object') return { url: '', width: 0, height: 0 };
+    if (Array.isArray(node.video_versions) && node.video_versions.length > 0) {
+      return pickBestVideoFromVersions(node.video_versions);
+    }
+    if (node.video_url) {
+      const dims = node.dimensions || {};
+      return {
+        url: normalizeIgUrl(node.video_url),
+        width: Number(dims.width || node.original_width || 0),
+        height: Number(dims.height || node.original_height || 0)
+      };
+    }
+    return { url: '', width: 0, height: 0 };
+  }
+
   // ===== 3. Helper: Normalize a harvested IG media object =====
   function normalizeIgMediaObject(obj) {
     if (!obj || typeof obj !== 'object') return null;
@@ -81,33 +116,50 @@
     if (!shortcode && !pk) return null;
 
     const images = [];
+    const videos = []; // For carousel video slides or single video info
     let videoUrl = '';
+    let videoWidth = 0;
+    let videoHeight = 0;
+    let isCarousel = false;
 
     // Case A: Carousel (v1 REST / xdt_api)
     if (Array.isArray(obj.carousel_media) && obj.carousel_media.length > 0) {
-      for (const child of obj.carousel_media) {
+      isCarousel = true;
+      for (let i = 0; i < obj.carousel_media.length; i++) {
+        const child = obj.carousel_media[i];
         if (!child) continue;
         const imgUrl = pickBestImageFromCandidates(child.image_versions2?.candidates) ||
           normalizeIgUrl(child.display_url || '');
+        const idx = images.length;
         if (imgUrl && !images.includes(imgUrl)) {
           images.push(imgUrl);
+        }
+        const vid = extractVideoFromNode(child);
+        if (vid.url) {
+          videos.push({ index: idx, imageUrl: imgUrl, videoUrl: vid.url, width: vid.width, height: vid.height });
         }
       }
     }
     // Case B: Carousel (GraphQL edge_sidecar_to_children)
     else if (obj.edge_sidecar_to_children && Array.isArray(obj.edge_sidecar_to_children.edges)) {
-      for (const edge of obj.edge_sidecar_to_children.edges) {
-        const node = edge?.node;
+      isCarousel = true;
+      for (let i = 0; i < obj.edge_sidecar_to_children.edges.length; i++) {
+        const node = obj.edge_sidecar_to_children.edges[i]?.node;
         if (!node) continue;
         const imgUrl = pickBestImageFromCandidates(node.display_resources) ||
           pickBestImageFromCandidates(node.image_versions2?.candidates) ||
           normalizeIgUrl(node.display_url || '');
+        const idx = images.length;
         if (imgUrl && !images.includes(imgUrl)) {
           images.push(imgUrl);
         }
+        const vid = extractVideoFromNode(node);
+        if (vid.url) {
+          videos.push({ index: idx, imageUrl: imgUrl, videoUrl: vid.url, width: vid.width, height: vid.height });
+        }
       }
     }
-    // Case C: Single photo or video cover
+    // Case C: Single photo or single video / Reel
     else {
       const imgUrl = pickBestImageFromCandidates(obj.image_versions2?.candidates) ||
         pickBestImageFromCandidates(obj.display_resources) ||
@@ -115,15 +167,24 @@
       if (imgUrl) {
         images.push(imgUrl);
       }
+      const vid = extractVideoFromNode(obj);
+      if (vid.url) {
+        videoUrl = vid.url;
+        videoWidth = vid.width;
+        videoHeight = vid.height;
+      }
     }
 
-    if (Array.isArray(obj.video_versions) && obj.video_versions.length > 0) {
-      videoUrl = normalizeIgUrl(obj.video_versions[0]?.url || '');
-    } else if (obj.video_url) {
-      videoUrl = normalizeIgUrl(obj.video_url);
+    if (!isCarousel && !videoUrl) {
+      const vid = extractVideoFromNode(obj);
+      if (vid.url) {
+        videoUrl = vid.url;
+        videoWidth = vid.width;
+        videoHeight = vid.height;
+      }
     }
 
-    if (images.length === 0 && !videoUrl) return null;
+    if (images.length === 0 && !videoUrl && videos.length === 0) return null;
 
     // Caption
     let rawDesc = '';
@@ -164,20 +225,26 @@
       } catch (e) { }
     }
 
+    const isReelUrl = window.location.pathname.includes('/reel/') || window.location.pathname.includes('/reels/');
     const postUrl = shortcode
-      ? `https://www.instagram.com/p/${shortcode}/`
+      ? `https://www.instagram.com/${isReelUrl ? 'reel' : 'p'}/${shortcode}/`
       : window.location.href;
+
+    const isSingleVideo = !isCarousel && Boolean(videoUrl);
 
     return {
       success: true,
       platform: 'instagram',
-      type: images.length > 0 ? 'note' : 'video',
+      type: isSingleVideo ? 'video' : 'note',
       title: descClean ? (descClean.slice(0, 80) + (descClean.length > 80 ? '...' : '')) : `Bài viết Instagram (${author})`,
       desc: descClean,
       rawDesc: rawDesc,
       images: images,
-      livePhotos: [],
-      videoUrl: images.length > 0 ? '' : videoUrl,
+      livePhotos: videos, // Carousel video slides show 🎬 button in sidebar
+      videos: videos,
+      videoUrl: videoUrl,
+      videoWidth: videoWidth,
+      videoHeight: videoHeight,
       author: author,
       authorId: authorId,
       avatar: avatar,
@@ -195,16 +262,20 @@
     if (!obj || typeof obj !== 'object' || depth > 12) return;
 
     const looksLikeMedia = (obj.code || obj.shortcode) &&
-      (obj.image_versions2 || obj.carousel_media || obj.display_url || obj.display_resources || obj.edge_sidecar_to_children);
+      (obj.image_versions2 || obj.carousel_media || obj.display_url || obj.display_resources || obj.edge_sidecar_to_children || obj.video_versions || obj.video_url);
 
     if (looksLikeMedia) {
       const normalized = normalizeIgMediaObject(obj);
-      if (normalized && normalized.images.length > 0) {
+      if (normalized && (normalized.images.length > 0 || normalized.videoUrl)) {
         const keys = [obj.code, obj.shortcode, obj.pk ? String(obj.pk) : '', obj.id ? String(obj.id).split('_')[0] : ''].filter(Boolean);
         for (const k of keys) {
           const existing = window.__IG_POST_CACHE__[k];
-          // Prefer entry with more images or with caption/author info
+          const betterVideo = normalized.videoUrl && !existing?.videoUrl;
+          const betterCarouselVideos = (normalized.videos?.length || 0) > (existing?.videos?.length || 0);
+          // Prefer entry with videoUrl, more carousel videos, more images, or caption
           if (!existing ||
+            betterVideo ||
+            betterCarouselVideos ||
             normalized.images.length > existing.images.length ||
             (normalized.images.length === existing.images.length && normalized.rawDesc && !existing.rawDesc)) {
             window.__IG_POST_CACHE__[k] = normalized;
@@ -239,7 +310,8 @@
         if (!text || text.length < 50) continue;
         if (text.includes('image_versions2') || text.includes('carousel_media') ||
           text.includes('xdt_shortcode_media') || text.includes('display_url') ||
-          text.includes('xdt_api__v1__media')) {
+          text.includes('xdt_api__v1__media') || text.includes('video_versions') ||
+          text.includes('video_url')) {
           try {
             const parsed = JSON.parse(text);
             harvestIgPostsFromPayload(parsed);
@@ -260,7 +332,8 @@
     }
     if (!text.startsWith('{') && !text.startsWith('[')) return;
     if (!text.includes('image_versions2') && !text.includes('carousel_media') &&
-      !text.includes('display_url') && !text.includes('shortcode_media')) {
+      !text.includes('display_url') && !text.includes('shortcode_media') &&
+      !text.includes('video_versions') && !text.includes('video_url')) {
       return;
     }
     try {

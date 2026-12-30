@@ -192,11 +192,21 @@
       }
     }
 
-    if (images.length === 0) {
+    // Check if there is a direct <video> URL in the container (fallback when API didn't capture)
+    let domVideoUrl = '';
+    const videoEl = container.querySelector('video');
+    if (videoEl) {
+      const vSrc = videoEl.currentSrc || videoEl.src || videoEl.querySelector('source')?.src || '';
+      if (vSrc && vSrc.startsWith('http') && !vSrc.startsWith('blob:')) {
+        domVideoUrl = normalizeUrl(vSrc);
+      }
+    }
+
+    if (images.length === 0 && !domVideoUrl) {
       return {
         success: false,
         platform: 'instagram',
-        error: 'Không tìm thấy ảnh trên trang Instagram hiện tại. Hãy mở một bài viết có ảnh rồi thử lại.'
+        error: 'Không tìm thấy ảnh hoặc video trên trang Instagram hiện tại. Hãy mở một bài viết/Reel rồi thử lại.'
       };
     }
 
@@ -269,13 +279,13 @@
     return {
       success: true,
       platform: 'instagram',
-      type: 'note',
+      type: domVideoUrl ? 'video' : 'note',
       title: descClean ? (descClean.slice(0, 80) + (descClean.length > 80 ? '...' : '')) : `Bài viết Instagram (${author})`,
       desc: descClean,
       rawDesc: rawDesc,
       images: images,
       livePhotos: [],
-      videoUrl: '',
+      videoUrl: domVideoUrl,
       author: author,
       avatar: avatar,
       itemId: shortcode || ('ig_' + Date.now()),
@@ -318,7 +328,7 @@
       <svg viewBox="0 0 24 24" style="width:18px;height:18px;fill:currentColor">
         <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
       </svg>
-      <span>Lấy ảnh IG sang FB</span>
+      <span>Lấy ảnh / Video IG</span>
     `;
 
     btn.addEventListener('mouseenter', () => {
@@ -344,7 +354,9 @@
             currentExtractedData: data,
             lastExtractedAt: Date.now()
           }, () => {
-            const countStr = data.images.length > 0 ? `${data.images.length} ảnh HD` : '1 video';
+            const countStr = data.type === 'video' && data.videoUrl
+              ? `1 video HD${data.videoWidth ? ` (${data.videoWidth}×${data.videoHeight})` : ''}`
+              : `${data.images.length} ảnh HD${(data.videos?.length || 0) > 0 ? ` + ${data.videos.length} video` : ''}`;
             showToast(`✅ Đã trích xuất ${countStr} từ Instagram! Dữ liệu đã hiện trong sidebar.`);
           });
         } else {
