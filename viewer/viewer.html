@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Media Offline Studio</title>
   <link rel="stylesheet" href="viewer.css">
+  <script src="../lib/locations.js"></script>
   <script src="../lib/db.js"></script>
   <script src="../lib/filesystem.js"></script>
 </head>
@@ -38,6 +39,10 @@
       </nav>
 
       <div class="topbar-right">
+        <button id="btn-rescan-locations" class="btn-topbar-action" type="button"
+          title="Đọc toàn bộ file text/caption để tự động gắn đủ thẻ địa điểm (hỗ trợ nhiều địa điểm/bài)">
+          📍 Quét địa điểm
+        </button>
         <button id="btn-viewer-scan-disk" class="btn-topbar-action" type="button"
           title="Quét thư mục máy tính và nạp lại bài viết vào Studio">
           📁 Quét thư mục
@@ -116,6 +121,14 @@
                     🗑 Xóa bài & folder
                   </button>
                 </div>
+              </div>
+
+              <div class="post-locations-bar">
+                <div id="view-province-badge" class="location-pills-wrap">📍 Chưa gắn địa điểm</div>
+                <button id="btn-edit-province" class="btn-edit-locations" type="button"
+                  title="Thêm hoặc sửa danh sách địa điểm (ngăn cách bằng dấu phẩy, ví dụ: Đà Nẵng, Huế, Hội An)">
+                  ✏️ Sửa địa điểm
+                </button>
               </div>
 
               <textarea id="view-zh-caption" class="compact-caption-editor" rows="2"

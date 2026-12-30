@@ -22,6 +22,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const viewBadgeStatus = document.getElementById('view-badge-status');
   const viewProvinceBadge = document.getElementById('view-province-badge');
   const btnEditProvince = document.getElementById('btn-edit-province');
+  const btnRescanLocations = document.getElementById('btn-rescan-locations');
   const viewFolderBadge = document.getElementById('view-folder-badge');
   const btnEditFolderName = document.getElementById('btn-edit-folder-name');
   const viewTime = document.getElementById('view-time');
@@ -193,10 +194,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function hydratePostCache(p) {
     if (!p) return;
+    const provList = getPostProvinces(p);
+    p._provinces = provList;
+    p._provincesLower = provList.map(x => x.toLowerCase());
     p._authorLower = (p.author || '').toLowerCase();
     p._descLower = (p.desc || '').toLowerCase();
     p._engLower = (p.englishCaption || '').toLowerCase();
-    p._provLower = (p.province || '').toLowerCase();
+    p._notesLower = (p.notes || '').toLowerCase();
+    p._provLower = provList.join(', ').toLowerCase();
     p._formattedDate = formatPublishedDate(p);
     p._postTs = getReliablePostTimestamp(p) || (p.savedAt ? Math.floor(p.savedAt / 1000) : 0);
   }
@@ -228,14 +233,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function refreshPostsList() {
     try {
       allPosts = await DouyinDB.getPostsSummary();
-      // Tự động nhận diện Tỉnh thành cho bài chưa gắn thẻ to
+      // Tự động nhận diện ĐỦ các địa điểm (nhiều địa điểm/bài) cho bài chưa gắn thẻ
       allPosts.forEach(p => {
-        if (!p.province) {
-          const detected = detectProvinceFromText(p.desc + ' ' + (p.englishCaption || ''));
-          if (detected) {
-            p.province = detected;
+        const existing = parseProvinces(p.provinces && p.provinces.length ? p.provinces : p.province);
+        if (existing.length === 0) {
+          const detected = detectProvincesFromPost(p);
+          if (detected.length > 0) {
+            p.provinces = detected;
+            p.province = detected.join(', ');
             DouyinDB.updateProvince(p.id, detected).catch(() => { });
           }
+        } else {
+          p.provinces = existing;
+          p.province = existing.join(', ');
         }
         hydratePostCache(p);
       });
@@ -279,6 +289,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (selectedGlobalKeys.has(`${post.id}__${i}`)) selectedCountForPost++;
     }
 
+    const provList = post._provinces || getPostProvinces(post);
+    const locPillsHtml = provList.length > 0
+      ? `<div class="card-locations-row">${provList.map(loc => `<span class="card-location-pill">📍 ${escapeHtml(loc)}</span>`).join('')}</div>`
+      : '';
+
     card.innerHTML = `
       <img class="card-thumb" src="${thumbUrl}" alt="Thumbnail" loading="lazy" decoding="async" />
       <div class="card-details">
@@ -291,6 +306,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             <span class="card-count">${imgs.length} ảnh</span>
           </span>
         </div>
+        ${locPillsHtml}
       </div>
     `;
     return card;
@@ -369,8 +385,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (currentFilter === 'pending' && p.status === 'published') return false;
       if (currentFilter === 'published' && p.status !== 'published') return false;
       if (selectedProvince !== 'all') {
-        if (selectedProvince === '__none__' && p.province) return false;
-        if (provTarget && (p._provLower ?? (p.province || '').toLowerCase()) !== provTarget) return false;
+        const pProvsLower = p._provincesLower || getPostProvinces(p).map(x => x.toLowerCase());
+        if (selectedProvince === '__none__' && pProvsLower.length > 0) return false;
+        if (provTarget && !pProvsLower.includes(provTarget)) return false;
       }
       if (selectedMonth !== 'all' && getPostMonthKey(p) !== selectedMonth) return false;
       if (selectedImageProcess === 'processed' && !p.imageProcessed) return false;
@@ -380,9 +397,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const authorMatch = (p._authorLower ?? (p.author || '').toLowerCase()).includes(q);
         const titleMatch = (p._descLower ?? (p.desc || '').toLowerCase()).includes(q);
         const engMatch = (p._engLower ?? (p.englishCaption || '').toLowerCase()).includes(q);
+        const notesMatch = (p._notesLower ?? (p.notes || '').toLowerCase()).includes(q);
         const provinceMatch = (p._provLower ?? (p.province || '').toLowerCase()).includes(q);
         const tagMatch = (p.images || []).some(image => (image.tags || []).some(tag => tag.toLowerCase().includes(q)));
-        if (!authorMatch && !titleMatch && !engMatch && !tagMatch && !provinceMatch) return false;
+        if (!authorMatch && !titleMatch && !engMatch && !notesMatch && !tagMatch && !provinceMatch) return false;
       }
       return true;
     });
@@ -2190,7 +2208,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const list = [];
     for (let pIdx = 0; pIdx < allPosts.length; pIdx++) {
       const post = allPosts[pIdx];
-      const postProv = post.province || '';
+      const postProvs = post._provinces || getPostProvinces(post);
+      const postProvsLower = post._provincesLower || postProvs.map(x => x.toLowerCase());
+      const postProv = postProvs.join(', ');
       const postAuthor = post.author || 'Tác giả';
       const postTitle = post.desc || '';
       const postAvatar = post.avatar || '../icons/icon48.png';
@@ -2201,6 +2221,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         list.push({
           postId: post.id,
           province: postProv,
+          provinces: postProvs,
+          provincesLower: postProvsLower,
           postAuthor,
           postTitle,
           postAvatar,
@@ -2220,13 +2242,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       filtered = filtered.filter(item => item.postId === globalSelectedPostId);
     }
 
-    // Filter active province from Province Cloud (Thẻ tag to)
+    // Filter active province from Province Cloud (Thẻ tag to - hỗ trợ nhiều địa điểm/bài)
     if (globalActiveProvince) {
       if (globalActiveProvince === '__none__') {
-        filtered = filtered.filter(item => !item.province);
+        filtered = filtered.filter(item => !item.provinces || item.provinces.length === 0);
       } else {
         const targetProv = globalActiveProvince.toLowerCase();
-        filtered = filtered.filter(item => (item.province || '').toLowerCase() === targetProv);
+        filtered = filtered.filter(item => (item.provincesLower || []).includes(targetProv));
       }
     }
 
@@ -3303,67 +3325,73 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   // =========================================================================
-  // ===== THẺ TAG TO: LOGIC PHÂN LOẠI TỈNH THÀNH / KHU VỰC =====
+  // ===== THẺ TAG TO: LOGIC PHÂN LOẠI NHIỀU ĐỊA ĐIỂM / TỈNH THÀNH =====
   // =========================================================================
-  const POPULAR_PROVINCES = [
-    'Phú Quốc', 'Đà Nẵng', 'Đà Lạt', 'Nha Trang', 'Hạ Long',
-    'Sapa', 'Hội An', 'Ninh Bình', 'Hà Giang', 'Quy Nhơn',
-    'Vũng Tàu', 'Phan Thiết', 'Huế', 'Cát Bà', 'Hà Nội',
-    'TP. Hồ Chí Minh', 'Miền Tây', 'Tây Bắc', 'Quốc tế'
+  const POPULAR_PROVINCES = (typeof LocationTagger !== 'undefined' && LocationTagger.POPULAR_PROVINCES) || [
+    'Đà Nẵng', 'Hội An', 'Huế', 'Phú Quốc', 'Hà Nội', 'Hạ Long',
+    'Ninh Bình', 'Đà Lạt', 'Nha Trang', 'Sapa', 'TP. Hồ Chí Minh',
+    'Tam Đảo', 'Cát Bà', 'Hà Giang', 'Quy Nhơn', 'Phan Thiết',
+    'Vũng Tàu', 'Côn Đảo', 'Bắc Ninh', 'Hà Nam', 'Phú Thọ'
   ];
 
-  function detectProvinceFromText(text) {
-    if (!text) return '';
-    const lower = text.toLowerCase();
-    const map = [
-      { key: 'Phú Quốc', patterns: ['phú quốc', 'phu quoc', '富国', 'hòn thơm', 'an thới', 'bãi sao', 'hàm ninh', 'sunset town', 'cáp treo hòn thơm'] },
-      { key: 'Kiên Giang', patterns: ['kiên giang', 'kien giang', 'nam du', 'rạch giá', 'hà tiên'] },
-      { key: 'Đà Lạt', patterns: ['đà lạt', 'da lat', 'dalat', '大叻', 'lâm đồng', 'tuyền lâm', 'langbiang'] },
-      { key: 'Đà Nẵng', patterns: ['đà nẵng', 'da nang', 'danang', '岘港', 'bà nà', 'bana hills', 'cầu vàng', 'sơn trà', 'ngũ hành sơn'] },
-      { key: 'Nha Trang', patterns: ['nha trang', 'nhatrang', '芽庄', 'khánh hòa', 'hòn tằm', 'bình hưng', 'bình ba', 'cam ranh'] },
-      { key: 'Sapa', patterns: ['sapa', 'sa pa', '沙坝', 'fansipan', 'fansipang', 'lào cai', 'ô quy hồ', 'mù cang chải'] },
-      { key: 'Hạ Long', patterns: ['hạ long', 'ha long', 'halong', '下龙', 'quảng ninh', 'bái đính', 'vân đồn', 'cô tô'] },
-      { key: 'Hội An', patterns: ['hội an', 'hoi an', 'hoian', '会安', 'quảng nam', 'chùa cầu', 'cù lao chàm'] },
-      { key: 'Ninh Bình', patterns: ['ninh bình', 'ninh binh', 'tràng an', 'tam cốc', 'bích động', 'hang múa', 'bái đính', '宁平'] },
-      { key: 'Hà Giang', patterns: ['hà giang', 'ha giang', 'mã pí lèng', 'đồng văn', 'lũng cú', 'sông nho quế', 'hoàng su phì', '河江'] },
-      { key: 'Quy Nhơn', patterns: ['quy nhơn', 'quy nhon', 'bình định', 'kỳ co', 'eo gió', 'cù lao xanh', '归仁'] },
-      { key: 'Vũng Tàu', patterns: ['vũng tàu', 'vung tau', 'bà rịa', 'côn đảo', 'hồ tràm', 'long hải', '头顿'] },
-      { key: 'Phan Thiết', patterns: ['phan thiết', 'mũi né', 'mui ne', 'bình thuận', 'đồi cát bay', 'bàu trắng', '潘切', '美奈'] },
-      { key: 'Huế', patterns: ['huế', 'thừa thiên', 'đại nội', 'sông hương', 'lăng khải định', 'lăng cô', '顺化'] },
-      { key: 'Cát Bà', patterns: ['cát bà', 'cat ba', 'lan hạ', 'hải phòng', '吉婆', '海防'] },
-      { key: 'Hà Nội', patterns: ['hà nội', 'ha noi', 'hanoi', 'hồ gươm', 'phố cổ', 'ba đình', 'tây hồ', '河内'] },
-      { key: 'TP. Hồ Chí Minh', patterns: ['hồ chí minh', 'sài gòn', 'saigon', 'hcm', 'quận 1', 'thủ đức', 'bến thành', '胡志明'] },
-      { key: 'Miền Tây', patterns: ['cần thơ', 'bến tre', 'an giang', 'châu đốc', 'đồng tháp', 'tiền giang', 'cà mau', 'miền tây'] },
-      { key: 'Tây Bắc', patterns: ['mộc châu', 'sơn la', 'điện biên', 'lai châu', 'yên bái', 'tây bắc'] },
-      { key: 'Quốc tế', patterns: ['trung quốc', 'thái lan', 'băng cốc', 'hàn quốc', 'nhật bản', 'singapore', 'bali', 'malaysia', 'dubai', 'china', 'thailand', 'japan', 'korea'] }
-    ];
-    for (const item of map) {
-      if (item.patterns.some(p => lower.includes(p))) return item.key;
-    }
-    return '';
+  function parseProvinces(value) {
+    if (typeof LocationTagger !== 'undefined') return LocationTagger.parseProvinces(value);
+    const arr = Array.isArray(value) ? value : (typeof value === 'string' ? value.split(/[,;|/]+/) : []);
+    return [...new Set(arr.map(s => String(s || '').trim()).filter(Boolean))];
+  }
+
+  function detectProvincesFromText(text) {
+    if (typeof LocationTagger !== 'undefined') return LocationTagger.detectProvincesFromText(text);
+    return [];
+  }
+
+  function detectProvincesFromPost(post) {
+    if (typeof LocationTagger !== 'undefined') return LocationTagger.detectProvincesFromPost(post);
+    if (!post) return [];
+    return detectProvincesFromText([post.desc, post.englishCaption, post.notes, post.folderName].filter(Boolean).join('\n'));
+  }
+
+  function getPostProvinces(post) {
+    if (typeof LocationTagger !== 'undefined') return LocationTagger.getPostProvinces(post);
+    if (!post) return [];
+    const fromField = parseProvinces(post.provinces && post.provinces.length ? post.provinces : post.province);
+    return fromField.length > 0 ? fromField : detectProvincesFromPost(post);
   }
 
   function updateProvinceBadge() {
     if (!activePost || !viewProvinceBadge) return;
-    const prov = activePost.province || '';
-    viewProvinceBadge.innerText = prov ? `📍 ${prov}` : '📍 Chưa gắn tỉnh';
+    const provList = getPostProvinces(activePost);
+    if (provList.length === 0) {
+      viewProvinceBadge.innerHTML = `<span style="opacity:0.75">📍 Chưa gắn địa điểm</span>`;
+    } else {
+      viewProvinceBadge.innerHTML = provList
+        .map(loc => `<span class="location-pill">📍 ${escapeHtml(loc)}</span>`)
+        .join('');
+    }
   }
 
   function populateProvinceFilter() {
     if (!provinceFilter) return;
     const previous = selectedProvince;
     const provinces = new Map();
+    let unassignedCount = 0;
 
     allPosts.forEach(post => {
-      const p = post.province || detectProvinceFromText(post.desc + ' ' + (post.englishCaption || ''));
-      if (p) provinces.set(p, (provinces.get(p) || 0) + 1);
+      const provList = post._provinces || getPostProvinces(post);
+      if (provList.length === 0) {
+        unassignedCount++;
+      } else {
+        provList.forEach(p => {
+          provinces.set(p, (provinces.get(p) || 0) + 1);
+        });
+      }
     });
 
-    let html = `<option value="all">📍 Tất cả tỉnh thành (${allPosts.length})</option>`;
+    let html = `<option value="all">📍 Tất cả địa điểm (${allPosts.length})</option>`;
     [...provinces.entries()].sort((a, b) => b[1] - a[1]).forEach(([name, count]) => {
       html += `<option value="${escapeHtml(name)}">📍 ${escapeHtml(name)} (${count} bài)</option>`;
     });
-    html += `<option value="__none__">📍 Chưa phân loại</option>`;
+    html += `<option value="__none__">📍 Chưa phân loại (${unassignedCount})</option>`;
 
     provinceFilter.innerHTML = html;
     if (provinces.has(previous) || previous === '__none__') {
@@ -3380,10 +3408,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     let unassignedCount = 0;
 
     allPosts.forEach(post => {
-      const pName = post.province || detectProvinceFromText(post.desc + ' ' + (post.englishCaption || ''));
+      const provList = post._provinces || getPostProvinces(post);
       const imgLen = (post.images || []).length;
-      if (pName) {
-        provCounts.set(pName, (provCounts.get(pName) || 0) + imgLen);
+      if (provList.length > 0) {
+        provList.forEach(pName => {
+          provCounts.set(pName, (provCounts.get(pName) || 0) + imgLen);
+        });
       } else {
         unassignedCount += imgLen;
       }
@@ -3395,7 +3425,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     if (provinceCloudStats) {
-      provinceCloudStats.innerText = `${provCounts.size} tỉnh thành`;
+      provinceCloudStats.innerText = `${provCounts.size} địa điểm`;
     }
 
     if (globalActiveProvince) {
@@ -3410,7 +3440,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!globalProvinceCloud) return;
 
     if (sorted.length === 0) {
-      globalProvinceCloud.innerHTML = `<span style="font-size:11px;color:var(--text-muted);padding:4px 0">Chưa có tỉnh thành nào. Bấm "📍 Gắn tỉnh thành" để phân loại khu vực dễ dàng!</span>`;
+      globalProvinceCloud.innerHTML = `<span style="font-size:11px;color:var(--text-muted);padding:4px 0">Chưa có địa điểm nào. Bấm "📍 Quét địa điểm" để tự động phân loại từ file text!</span>`;
       return;
     }
 
@@ -3444,43 +3474,63 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderGlobalPhotoGrid();
   });
 
+  async function syncPostMetadataToDiskSilently(postObj) {
+    try {
+      if (typeof DouyinFiles !== 'undefined') {
+        const dirHandle = await DouyinFiles.getDirectoryHandle(false);
+        if (dirHandle && postObj) {
+          await DouyinFiles.savePost(postObj, { requestPermission: false });
+        }
+      }
+    } catch (_) {}
+  }
+
   async function editPostProvince(post) {
     if (!post) return;
-    const detected = detectProvinceFromText(post.desc + ' ' + (post.englishCaption || ''));
-    const current = post.province || detected;
-    const promptMsg = `Nhập Tỉnh thành / Khu vực cho bài viết này:\nGợi ý: ${POPULAR_PROVINCES.slice(0, 10).join(', ')}...`;
-    const value = prompt(promptMsg, current || '');
+    const detected = detectProvincesFromPost(post);
+    const currentList = getPostProvinces(post);
+    const currentStr = currentList.length > 0 ? currentList.join(', ') : detected.join(', ');
+    const promptMsg = `Nhập các Địa điểm / Tỉnh thành cho bài viết này (nhiều địa điểm ngăn cách bằng dấu phẩy):\nVí dụ: Đà Nẵng, Huế, Hội An\nGợi ý: ${POPULAR_PROVINCES.slice(0, 12).join(', ')}...`;
+    const value = prompt(promptMsg, currentStr || '');
     if (value === null) return;
-    const clean = value.trim();
-    post.province = clean;
+    const cleanList = parseProvinces(value);
+    const cleanStr = cleanList.join(', ');
+    post.provinces = cleanList;
+    post.province = cleanStr;
     hydratePostCache(post);
     const summaryPost = allPosts.find(p => p.id === post.id);
     if (summaryPost && summaryPost !== post) {
-      summaryPost.province = clean;
+      summaryPost.provinces = cleanList;
+      summaryPost.province = cleanStr;
       hydratePostCache(summaryPost);
     }
     const full = await DouyinDB.getPost(post.id);
     if (full) {
-      full.province = clean;
+      full.provinces = cleanList;
+      full.province = cleanStr;
       await DouyinDB.savePost(full);
+      syncPostMetadataToDiskSilently(full);
     }
     updateProvinceBadge();
     populateProvinceFilter();
     renderGlobalProvinceCloud();
     renderSidebarList();
     if (currentAppTab === 'photos') renderGlobalPhotoGrid();
-    showToast(clean ? `📍 Đã gán tỉnh thành: ${clean}` : 'Đã xóa thẻ tỉnh thành');
+    showToast(cleanStr ? `📍 Đã gán địa điểm: ${cleanStr}` : 'Đã xóa thẻ địa điểm');
   }
 
   async function setBatchProvinceForSelected(provinceName = null) {
     if (!selectedGlobalKeys.size) return;
     let target = provinceName;
     if (target === null) {
-      const promptMsg = `Nhập Tỉnh thành / Khu vực cho ${selectedGlobalKeys.size} ảnh đã chọn:\nGợi ý: ${POPULAR_PROVINCES.slice(0, 10).join(', ')}...`;
+      const promptMsg = `Nhập Địa điểm / Tỉnh thành cho ${selectedGlobalKeys.size} ảnh đã chọn (nhiều địa điểm ngăn cách bằng dấu phẩy, ví dụ: Đà Nẵng, Huế, Hội An):\nGợi ý: ${POPULAR_PROVINCES.slice(0, 12).join(', ')}...`;
       const input = prompt(promptMsg, '');
       if (input === null) return;
       target = input.trim();
     }
+
+    const cleanList = parseProvinces(target);
+    const cleanStr = cleanList.join(', ');
 
     const affectedPostIds = new Set();
     selectedGlobalKeys.forEach(key => {
@@ -3491,18 +3541,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     for (const pid of affectedPostIds) {
       const post = allPosts.find(p => p.id === pid);
       if (post) {
-        post.province = target;
+        post.provinces = cleanList;
+        post.province = cleanStr;
         hydratePostCache(post);
       }
       const full = await DouyinDB.getPost(pid);
       if (full) {
-        full.province = target;
+        full.provinces = cleanList;
+        full.province = cleanStr;
         await DouyinDB.savePost(full);
+        syncPostMetadataToDiskSilently(full);
       }
     }
 
     if (activePost && affectedPostIds.has(activePost.id)) {
-      activePost.province = target;
+      activePost.provinces = cleanList;
+      activePost.province = cleanStr;
       updateProvinceBadge();
     }
 
@@ -3510,8 +3564,55 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderGlobalProvinceCloud();
     renderSidebarList();
     renderGlobalPhotoGrid();
-    showToast(target ? `📍 Đã gán "${target}" cho các bài viết đã chọn` : 'Đã xóa thẻ tỉnh thành');
+    showToast(cleanStr ? `📍 Đã gán "${cleanStr}" cho các bài viết đã chọn` : 'Đã xóa thẻ địa điểm');
   }
+
+  async function rescanAllPostLocations() {
+    if (!allPosts.length) {
+      showToast('Chưa có bài viết nào trong Studio để quét.');
+      return;
+    }
+    if (btnRescanLocations) btnRescanLocations.disabled = true;
+    let updatedCount = 0;
+    let multiLocationCount = 0;
+
+    try {
+      for (const p of allPosts) {
+        const existing = parseProvinces(p.provinces && p.provinces.length ? p.provinces : p.province);
+        const detected = detectProvincesFromPost(p);
+        const merged = parseProvinces([...existing, ...detected]);
+        if (merged.length > 1) multiLocationCount++;
+        const mergedStr = merged.join(', ');
+        if (mergedStr !== (p.province || '') || merged.length !== (p.provinces || []).length) {
+          p.provinces = merged;
+          p.province = mergedStr;
+          hydratePostCache(p);
+          await DouyinDB.updateProvince(p.id, merged);
+          updatedCount++;
+        }
+      }
+      if (activePost) {
+        const refreshed = allPosts.find(p => p.id === activePost.id);
+        if (refreshed) {
+          activePost.provinces = refreshed.provinces;
+          activePost.province = refreshed.province;
+          updateProvinceBadge();
+        }
+      }
+      populateProvinceFilter();
+      renderGlobalProvinceCloud();
+      renderSidebarList();
+      if (currentAppTab === 'photos') renderGlobalPhotoGrid();
+      showToast(`📍 Đã quét xong ${allPosts.length} bài: cập nhật ${updatedCount} bài (${multiLocationCount} bài có từ 2 địa điểm trở lên)!`);
+    } catch (err) {
+      console.error('Lỗi quét địa điểm:', err);
+      showToast('❌ Lỗi khi quét địa điểm: ' + err.message);
+    } finally {
+      if (btnRescanLocations) btnRescanLocations.disabled = false;
+    }
+  }
+
+  btnRescanLocations?.addEventListener('click', rescanAllPostLocations);
 
   // ===== POST FOLDER NAME MANAGEMENT & SYNC =====
   function updateFolderBadge() {
